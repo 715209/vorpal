@@ -1,0 +1,459 @@
+use crate::{
+    api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
+    artifact::{
+        bc::Bc, busybox::Busybox, elfutils::Elfutils, flex::Flex, get_env_key, grub::Grub,
+        linux_kernel::LinuxKernel, mtools::Mtools, rsync::Rsync, squashfs_tools::SquashfsTools,
+        step, xorriso::Xorriso, Artifact,
+    },
+    context::ConfigContext,
+};
+use anyhow::{bail, Result};
+use indoc::formatdoc;
+
+/// Assembles a Vorpal rootfs and kernel into a hybrid BIOS and UEFI ISO image.
+pub struct IsoImage<'a> {
+    aliases: Vec<&'a str>,
+    artifacts: Vec<&'a str>,
+    busybox: Option<&'a str>,
+    grub: Option<&'a str>,
+    init: Option<&'a str>,
+    kernel: Option<&'a str>,
+    mtools: Option<&'a str>,
+    name: &'a str,
+    rootfs: &'a str,
+    rsync: Option<&'a str>,
+    squashfs_tools: Option<&'a str>,
+    xorriso: Option<&'a str>,
+}
+
+impl<'a> IsoImage<'a> {
+    /// Creates a builder for an ISO image named `name`, layered onto `rootfs`.
+    #[must_use]
+    pub fn new(name: &'a str, rootfs: &'a str) -> Self {
+        Self {
+            aliases: vec![],
+            artifacts: vec![],
+            busybox: None,
+            grub: None,
+            init: None,
+            kernel: None,
+            mtools: None,
+            name,
+            rootfs,
+            rsync: None,
+            squashfs_tools: None,
+            xorriso: None,
+        }
+    }
+
+    /// Sets aliases to register alongside the built ISO image.
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: Vec<&'a str>) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// Sets artifact digests to include in the ISO root filesystem.
+    #[must_use]
+    pub fn with_artifacts(mut self, artifacts: Vec<&'a str>) -> Self {
+        self.artifacts = artifacts;
+        self
+    }
+
+    /// Uses an existing `BusyBox` artifact instead of building one.
+    #[must_use]
+    pub fn with_busybox(mut self, busybox: &'a str) -> Self {
+        self.busybox = Some(busybox);
+        self
+    }
+
+    /// Uses an existing GRUB artifact instead of building one.
+    #[must_use]
+    pub fn with_grub(mut self, grub: &'a str) -> Self {
+        self.grub = Some(grub);
+        self
+    }
+
+    /// Sets the absolute path of the PID 1 executable inside the image.
+    #[must_use]
+    pub fn with_init(mut self, init: &'a str) -> Self {
+        self.init = Some(init);
+        self
+    }
+
+    /// Uses an existing Linux kernel artifact instead of building one.
+    #[must_use]
+    pub fn with_kernel(mut self, kernel: &'a str) -> Self {
+        self.kernel = Some(kernel);
+        self
+    }
+
+    /// Uses an existing mtools artifact instead of building one.
+    #[must_use]
+    pub fn with_mtools(mut self, mtools: &'a str) -> Self {
+        self.mtools = Some(mtools);
+        self
+    }
+
+    /// Uses an existing rsync artifact instead of building one.
+    #[must_use]
+    pub fn with_rsync(mut self, rsync: &'a str) -> Self {
+        self.rsync = Some(rsync);
+        self
+    }
+
+    /// Uses an existing `SquashFS` tools artifact instead of building one.
+    #[must_use]
+    pub fn with_squashfs_tools(mut self, squashfs_tools: &'a str) -> Self {
+        self.squashfs_tools = Some(squashfs_tools);
+        self
+    }
+
+    /// Uses an existing xorriso artifact instead of building one.
+    #[must_use]
+    pub fn with_xorriso(mut self, xorriso: &'a str) -> Self {
+        self.xorriso = Some(xorriso);
+        self
+    }
+
+    /// Builds the ISO image artifact.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the image name or init path is invalid, if a tool
+    /// dependency fails to build, or if registering the image artifact fails.
+    pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
+        validate_name(self.name)?;
+        if self
+            .init
+            .is_some_and(|init| !init.starts_with('/') || init.chars().any(char::is_control))
+        {
+            bail!("ISO image init path must be absolute and contain no control characters");
+        }
+
+        let needs_flex = self.kernel.is_none() || self.grub.is_none();
+        let flex = if needs_flex {
+            Some(Flex::new().build(context).await?)
+        } else {
+            None
+        };
+
+        let kernel = build_kernel(self.kernel, flex.as_deref(), context).await?;
+
+        let busybox = match self.busybox {
+            Some(digest) => digest.to_string(),
+            None => Busybox::new().build(context).await?,
+        };
+
+        let grub = build_grub(self.grub, flex.as_deref(), context).await?;
+
+        let mtools = match self.mtools {
+            Some(digest) => digest.to_string(),
+            None => Mtools::new().build(context).await?,
+        };
+        let rsync = match self.rsync {
+            Some(digest) => digest.to_string(),
+            None => Rsync::new().build(context).await?,
+        };
+        let squashfs_tools = match self.squashfs_tools {
+            Some(digest) => digest.to_string(),
+            None => SquashfsTools::new().build(context).await?,
+        };
+        let xorriso = match self.xorriso {
+            Some(digest) => digest.to_string(),
+            None => Xorriso::new().build(context).await?,
+        };
+
+        let serial = match context.get_system() {
+            X8664Linux => "ttyS0",
+            Aarch64Linux => "ttyAMA0",
+            _ => bail!("unsupported system for iso-image artifact"),
+        };
+        let artifacts_list = self.artifacts.join(" ");
+        let init_path = shell_quote(self.init.unwrap_or("/sbin/init"));
+        let init_mode = if self.init.is_some() {
+            "custom"
+        } else {
+            "busybox"
+        };
+        let namespace = context.get_artifact_namespace();
+        let busybox_path = get_env_key(&busybox);
+        let grub_path = get_env_key(&grub);
+        let kernel_path = get_env_key(&kernel);
+        let mtools_path = get_env_key(&mtools);
+        let rootfs_path = get_env_key(self.rootfs);
+        let rsync_path = get_env_key(&rsync);
+        let squashfs_tools_path = get_env_key(&squashfs_tools);
+        let xorriso_path = get_env_key(&xorriso);
+
+        let script = formatdoc! {"
+            ARTIFACTS=\"{artifacts_list}\"
+            BUSYBOX=\"{busybox_path}\"
+            GRUB=\"{grub_path}\"
+            INIT_MODE=\"{init_mode}\"
+            INIT_PATH={init_path}
+            KERNEL=\"{kernel_path}\"
+            MTOOLS=\"{mtools_path}\"
+            NAME=\"{name}\"
+            ROOTFS=\"{rootfs_path}\"
+            RSYNC=\"{rsync_path}\"
+            SQUASHFS_TOOLS=\"{squashfs_tools_path}\"
+            XORRISO=\"{xorriso_path}\"
+            STORE_PREFIX=var/lib/vorpal/store/artifact/output/{namespace}
+            ROOT=\"$PWD/rootfs\"
+            ISO=\"$PWD/iso\"
+            INITRAMFS=\"$PWD/initramfs\"
+
+            mkdir -p \"$ROOT\" \"$ISO/boot/grub\" \"$ISO/vorpal\"
+
+            for artifact in $ARTIFACTS; do
+                SOURCE_DIR=\"/$STORE_PREFIX/$artifact\"
+                TARGET_PATH=\"$STORE_PREFIX/$artifact\"
+                mkdir -p \"$ROOT/$TARGET_PATH\"
+                echo \"Copying artifact layer $artifact...\"
+                \"$RSYNC/bin/rsync\" -aW \"$SOURCE_DIR/\" \"$ROOT/$TARGET_PATH\"
+
+                if [ -d \"$SOURCE_DIR/bin\" ]; then
+                    mkdir -p \"$ROOT/usr/local/bin\"
+                    for bin_file in \"$SOURCE_DIR\"/bin/*; do
+                        if [ -f \"$bin_file\" ]; then
+                            bin_name=$(basename \"$bin_file\")
+                            ln -sf \"/$TARGET_PATH/bin/$bin_name\" \"$ROOT/usr/local/bin/$bin_name\"
+                            echo \"Symlinked $bin_name to /usr/local/bin\"
+                        fi
+                    done
+                fi
+            done
+
+            echo \"Copying Vorpal operating system files...\"
+            \"$RSYNC/bin/rsync\" -aW \"$ROOTFS/\" \"$ROOT\"
+            echo \"Copied Vorpal operating system files\"
+
+            if [ -d \"$KERNEL/lib/modules\" ]; then
+                mkdir -p \"$ROOT/lib/modules\"
+                \"$RSYNC/bin/rsync\" -aW \"$KERNEL/lib/modules/\" \"$ROOT/lib/modules/\"
+            fi
+
+            mkdir -p \"$ROOT/dev\" \"$ROOT/proc\" \"$ROOT/sys\" \"$ROOT/run\" \
+                \"$ROOT/tmp\" \"$ROOT/root\" \"$ROOT/mnt\" \"$ROOT/home\"
+            chmod 1777 \"$ROOT/tmp\"
+
+            if [ \"$INIT_MODE\" = \"busybox\" ]; then
+                BUSYBOX_DIGEST=$(basename \"$BUSYBOX\")
+                BUSYBOX_TARGET=\"$STORE_PREFIX/$BUSYBOX_DIGEST\"
+                mkdir -p \"$ROOT/$BUSYBOX_TARGET\"
+                \"$RSYNC/bin/rsync\" -aW \"$BUSYBOX/\" \"$ROOT/$BUSYBOX_TARGET\"
+                mkdir -p \"$ROOT/sbin\" \"$ROOT/usr/local/bin\" \"$ROOT/etc/init.d\"
+                ln -sfn \"/$BUSYBOX_TARGET/bin/busybox\" \"$ROOT/sbin/init\"
+                ln -sfn \"/$BUSYBOX_TARGET/bin/busybox\" \"$ROOT/usr/local/bin/busybox\"
+
+                cat > \"$ROOT/etc/inittab\" <<'EOF'
+            ::sysinit:/etc/init.d/rcS
+            tty1::respawn:PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin /usr/local/bin/busybox getty -n -l /bin/bash 38400 tty1
+            {serial}::respawn:PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin /usr/local/bin/busybox getty -n -l /bin/bash -L 115200 {serial} vt100
+            ::ctrlaltdel:/usr/local/bin/busybox reboot
+            ::shutdown:/usr/local/bin/busybox umount -a -r
+            EOF
+
+                cat > \"$ROOT/etc/init.d/rcS\" <<'EOF'
+            #!/bin/sh
+            mount -t proc proc /proc 2>/dev/null || :
+            mount -t sysfs sysfs /sys 2>/dev/null || :
+            mount -t tmpfs tmpfs /run 2>/dev/null || :
+            mount -t tmpfs -o mode=1777 tmpfs /tmp 2>/dev/null || :
+            hostname vorpal
+            export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+            echo \"vorpal-iso: booted\" > /dev/console
+            EOF
+                chmod +x \"$ROOT/etc/init.d/rcS\"
+                cat >> \"$ROOT/etc/profile\" <<'EOF'
+            export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+            EOF
+            fi
+
+            \"$SQUASHFS_TOOLS/bin/mksquashfs\" \"$ROOT\" \"$ISO/vorpal/rootfs.squashfs\" \
+                -comp xz -noappend -all-root -no-xattrs
+
+            mkdir -p \"$INITRAMFS/bin\" \"$INITRAMFS/dev\" \"$INITRAMFS/proc\" \
+                \"$INITRAMFS/sys\" \"$INITRAMFS/mnt/iso\" \"$INITRAMFS/mnt/squash\" \
+                \"$INITRAMFS/mnt/rw\" \"$INITRAMFS/mnt/root\"
+            cp \"$BUSYBOX/bin/busybox\" \"$INITRAMFS/bin/busybox\"
+            chmod +x \"$INITRAMFS/bin/busybox\"
+            cat > \"$INITRAMFS/init\" <<'EOF'
+            #!/bin/busybox sh
+            PATH=/bin
+            export PATH
+            busybox --install -s /bin
+
+            rescue() {{
+                echo \"vorpal-iso: $1\" > /dev/console
+                exec sh </dev/console >/dev/console 2>&1
+            }}
+
+            mount -t proc proc /proc 2>/dev/null || :
+            grep -qs ' /proc ' /proc/mounts || rescue \"could not mount proc\"
+            mount -t sysfs sysfs /sys 2>/dev/null || :
+            grep -qs ' /sys ' /proc/mounts || rescue \"could not mount sysfs\"
+            mount -t devtmpfs devtmpfs /dev 2>/dev/null || :
+            grep -qs ' /dev ' /proc/mounts || rescue \"could not mount devtmpfs\"
+
+            found_iso=
+            attempt=0
+            while [ \"$attempt\" -lt 30 ]; do
+                for device in /dev/sr* /dev/sd* /dev/vd* /dev/nvme*n*; do
+                    [ -b \"$device\" ] || continue
+                    if mount -t iso9660 -o ro \"$device\" /mnt/iso 2>/dev/null; then
+                        if [ -f /mnt/iso/vorpal/rootfs.squashfs ]; then
+                            found_iso=1
+                            break
+                        fi
+                        umount /mnt/iso
+                    fi
+                done
+                [ -n \"$found_iso\" ] && break
+                attempt=$((attempt + 1))
+                sleep 1
+            done
+            [ -n \"$found_iso\" ] || rescue \"could not find the Vorpal ISO filesystem\"
+
+            mount -t squashfs -o loop,ro /mnt/iso/vorpal/rootfs.squashfs /mnt/squash \
+                || rescue \"could not mount the SquashFS root\"
+            mount -t tmpfs tmpfs /mnt/rw || rescue \"could not mount the writable overlay\"
+            mkdir -p /mnt/rw/upper /mnt/rw/work
+            mount -t overlay overlay -o lowerdir=/mnt/squash,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work /mnt/root \
+                || rescue \"could not mount the overlay root\"
+            mount --move /dev /mnt/root/dev || rescue \"could not move /dev into the new root\"
+            umount /proc
+            umount /sys
+            INIT_PATH={init_path}
+            exec switch_root /mnt/root \"$INIT_PATH\"
+            rescue \"switch_root failed\"
+            EOF
+            chmod +x \"$INITRAMFS/init\"
+
+            pushd \"$INITRAMFS\"
+            find . | \"$BUSYBOX/bin/busybox\" cpio -o -H newc | gzip -9 > \"$ISO/boot/initrd.img\"
+            popd
+
+            cp \"$KERNEL/boot/vmlinuz\" \"$ISO/boot/vmlinuz\"
+            cat > \"$ISO/boot/grub/grub.cfg\" <<'EOF'
+            set timeout=3
+            set default=0
+            menuentry \"Vorpal Linux\" {{
+                linux /boot/vmlinuz console=tty0 console={serial},115200
+                initrd /boot/initrd.img
+            }}
+            EOF
+
+            mkdir -p \"$VORPAL_OUTPUT\"
+            PATH=\"$MTOOLS/bin:$PATH\" \"$GRUB/bin/grub-mkrescue\" \
+                --xorriso=\"$XORRISO/bin/xorriso\" \
+                -o \"$VORPAL_OUTPUT/$NAME.iso\" \"$ISO\" -- -volid VORPAL
+            echo \"Created ISO image $VORPAL_OUTPUT/$NAME.iso\"",
+            artifacts_list = artifacts_list,
+            busybox_path = busybox_path,
+            grub_path = grub_path,
+            init_mode = init_mode,
+            init_path = init_path,
+            kernel_path = kernel_path,
+            mtools_path = mtools_path,
+            name = self.name,
+            namespace = namespace,
+            rootfs_path = rootfs_path,
+            rsync_path = rsync_path,
+            serial = serial,
+            squashfs_tools_path = squashfs_tools_path,
+            xorriso_path = xorriso_path,
+        };
+
+        let mut step_artifacts = vec![
+            busybox,
+            grub,
+            mtools,
+            rsync,
+            squashfs_tools,
+            xorriso,
+            kernel,
+            self.rootfs.to_string(),
+        ];
+        step_artifacts.extend(self.artifacts.iter().map(std::string::ToString::to_string));
+        let step = step::shell(context, &step_artifacts, &[], script, &[]).await?;
+
+        Artifact::new(self.name, vec![step], vec![Aarch64Linux, X8664Linux])
+            .with_aliases(self.aliases.into_iter().map(String::from).collect())
+            .build(context)
+            .await
+    }
+}
+
+async fn build_kernel(
+    kernel: Option<&str>,
+    flex: Option<&str>,
+    context: &mut ConfigContext,
+) -> Result<String> {
+    if let Some(digest) = kernel {
+        return Ok(digest.to_string());
+    }
+
+    let bc = Bc::new().build(context).await?;
+    let elfutils = Elfutils::new().build(context).await?;
+    let flex = flex.ok_or_else(|| anyhow::anyhow!("Flex is required to build the kernel"))?;
+    LinuxKernel::new()
+        .with_bc(&bc)
+        .with_elfutils(&elfutils)
+        .with_flex(flex)
+        .build(context)
+        .await
+}
+
+async fn build_grub(
+    grub: Option<&str>,
+    flex: Option<&str>,
+    context: &mut ConfigContext,
+) -> Result<String> {
+    if let Some(digest) = grub {
+        return Ok(digest.to_string());
+    }
+
+    let flex = flex.ok_or_else(|| anyhow::anyhow!("Flex is required to build GRUB"))?;
+    Grub::new().with_flex(flex).build(context).await
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        bail!("ISO image name must not be empty");
+    }
+    if name != name.to_lowercase() {
+        bail!("ISO image name must be lowercase: '{name}'");
+    }
+    for character in name.chars() {
+        if !matches!(character, 'a'..='z' | '0'..='9' | '-' | '.' | '_') {
+            bail!(
+                "ISO image name has invalid character '{character}': '{name}'. \
+                 Allowed: lowercase letters, digits, and - . _"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_name;
+
+    #[test]
+    fn accepts_lowercase_iso_names() {
+        assert!(validate_name("vorpal-iso.image_1").is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_iso_names() {
+        assert!(validate_name("Vorpal").is_err());
+        assert!(validate_name("vorpal iso").is_err());
+        assert!(validate_name("").is_err());
+    }
+}

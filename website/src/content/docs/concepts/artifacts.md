@@ -176,3 +176,18 @@ Not all built-in artifacts are available in every SDK. The tables below indicate
 | Artifact | Description | Rust | Go | Python | TypeScript |
 |----------|-------------|:----:|:--:|:------:|:----------:|
 | `OciImage` | OCI container image builder | ✅ | ✅ | ✅ | ✅ |
+
+### ISO images
+
+| Artifact | Description | Rust | Go | Python | TypeScript |
+|----------|-------------|:----:|:--:|:------:|:----------:|
+| `Bc` | Arbitrary precision calculator used to build the kernel | ✅ | — | — | — |
+| `Busybox` | Static multi-call binary for the initramfs and PID 1 | ✅ | — | — | — |
+| `Elfutils` | `libelf` library used by kernel host tools | ✅ | — | — | — |
+| `Flex` | Lexical analyzer generator used by the bootloader and kernel | ✅ | — | — | — |
+| `Grub` | BIOS and UEFI bootloader | ✅ | — | — | — |
+| `IsoImage` | Hybrid BIOS and UEFI bootable ISO image builder | ✅ | — | — | — |
+| `LinuxKernel` | Linux kernel with ISO, overlay, and device support | ✅ | — | — | — |
+| `Mtools` | DOS filesystem utilities used to create bootable media | ✅ | — | — | — |
+| `SquashfsTools` | SquashFS image creation and extraction utilities | ✅ | — | — | — |
+| `Xorriso` | ISO 9660 image creation utility | ✅ | — | — | — |

@@ -2,6 +2,7 @@ pub use vorpal_sdk::artifact::system::SYSTEMS;
 
 pub mod vorpal;
 pub mod vorpal_container_image;
+pub mod vorpal_iso_image;
 pub mod vorpal_job;
 pub mod vorpal_process;
 pub mod vorpal_release;
