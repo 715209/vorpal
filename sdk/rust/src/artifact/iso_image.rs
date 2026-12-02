@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::{
     api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
     artifact::{
@@ -26,6 +28,7 @@ pub struct IsoImage<'a> {
     systemd: Option<&'a str>,
     firmware: Option<&'a str>,
     overlays: Vec<&'a str>,
+    store_artifacts: Vec<&'a str>,
     xorriso: Option<&'a str>,
 }
 
@@ -48,6 +51,7 @@ impl<'a> IsoImage<'a> {
             systemd: None,
             firmware: None,
             overlays: vec![],
+            store_artifacts: vec![],
             xorriso: None,
         }
     }
@@ -108,6 +112,14 @@ impl<'a> IsoImage<'a> {
         self
     }
 
+    /// Pre-loads these artifacts and their full dependency closure into the
+    /// image's Vorpal store without linking their binaries.
+    #[must_use]
+    pub fn with_store_artifacts(mut self, artifacts: Vec<&'a str>) -> Self {
+        self.store_artifacts = artifacts;
+        self
+    }
+
     /// Uses an existing Linux kernel artifact instead of building one.
     #[must_use]
     pub fn with_kernel(mut self, kernel: &'a str) -> Self {
@@ -165,6 +177,16 @@ impl<'a> IsoImage<'a> {
             bail!("ISO image cannot combine systemd with a custom init path");
         }
 
+        let store_artifacts = collect_store_artifact_closure(&self.store_artifacts, |digest| {
+            context.get_artifact(digest).map(|artifact| {
+                artifact
+                    .steps
+                    .into_iter()
+                    .flat_map(|step| step.artifacts)
+                    .collect()
+            })
+        })?;
+
         let needs_flex = self.kernel.is_none() || self.grub.is_none();
         let flex = if needs_flex {
             Some(Flex::new().build(context).await?)
@@ -213,6 +235,11 @@ impl<'a> IsoImage<'a> {
         };
         let bios_mode = if bios { "enabled" } else { "disabled" };
         let artifacts_list = self.artifacts.join(" ");
+        let store_artifacts_list = store_artifacts
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
         let init_path = shell_quote(self.init.unwrap_or("/sbin/init"));
         let init_mode = if systemd.is_some() {
             "systemd"
@@ -242,6 +269,7 @@ impl<'a> IsoImage<'a> {
 
         let script = formatdoc! {"
             ARTIFACTS=\"{artifacts_list}\"
+            STORE_ARTIFACTS=\"{store_artifacts_list}\"
             BUSYBOX=\"{busybox_path}\"
             GRUB=\"{grub_path}\"
             INIT_MODE=\"{init_mode}\"
@@ -294,6 +322,14 @@ impl<'a> IsoImage<'a> {
             fi
             for overlay in $OVERLAYS; do
                 \"$RSYNC/bin/rsync\" -aWK \"$overlay/\" \"$ROOT/\"
+            done
+
+            for artifact in $STORE_ARTIFACTS; do
+                SOURCE_DIR=\"/$STORE_PREFIX/$artifact\"
+                TARGET_PATH=\"$STORE_PREFIX/$artifact\"
+                mkdir -p \"$ROOT/$TARGET_PATH\"
+                echo \"Copying Vorpal store artifact $artifact...\"
+                \"$RSYNC/bin/rsync\" -aW \"$SOURCE_DIR/\" \"$ROOT/$TARGET_PATH\"
             done
 
             if [ -d \"$KERNEL/lib/modules\" ]; then
@@ -781,6 +817,7 @@ impl<'a> IsoImage<'a> {
         step_artifacts.extend(systemd);
         step_artifacts.extend(firmware);
         step_artifacts.extend(self.overlays.iter().map(std::string::ToString::to_string));
+        step_artifacts.extend(store_artifacts);
         let step = step::shell(context, &step_artifacts, &[], script, &[]).await?;
 
         Artifact::new(self.name, vec![step], vec![Aarch64Linux, X8664Linux])
@@ -788,6 +825,42 @@ impl<'a> IsoImage<'a> {
             .build(context)
             .await
     }
+}
+
+fn collect_store_artifact_closure(
+    roots: &[&str],
+    mut get_dependencies: impl FnMut(&str) -> Option<Vec<String>>,
+) -> Result<BTreeSet<String>> {
+    fn visit<F>(
+        digest: &str,
+        artifacts: &mut BTreeSet<String>,
+        get_dependencies: &mut F,
+    ) -> Result<()>
+    where
+        F: FnMut(&str) -> Option<Vec<String>>,
+    {
+        if !artifacts.insert(digest.to_string()) {
+            return Ok(());
+        }
+
+        let dependencies = get_dependencies(digest).ok_or_else(|| {
+            anyhow::anyhow!(
+                "store artifact dependency '{digest}' is not present in the config context"
+            )
+        })?;
+        for dependency in dependencies {
+            visit(&dependency, artifacts, get_dependencies)?;
+        }
+
+        Ok(())
+    }
+
+    let mut artifacts = BTreeSet::new();
+    for root in roots {
+        visit(root, &mut artifacts, &mut get_dependencies)?;
+    }
+
+    Ok(artifacts)
 }
 
 async fn build_kernel(

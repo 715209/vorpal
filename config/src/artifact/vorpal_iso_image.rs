@@ -5,8 +5,9 @@ use vorpal_sdk::{
         bubblewrap::Bubblewrap, cpython::Cpython, dbus_broker::DbusBroker, dosfstools::Dosfstools,
         e2fsprogs::E2fsprogs, expat::Expat, iso_image::IsoImage, libcap::Libcap,
         libxcrypt::Libxcrypt, linux_firmware::LinuxFirmware, linux_pam::LinuxPam,
-        linux_vorpal_slim::LinuxVorpalSlim, meson::Meson, ninja::Ninja, pkg_config::PkgConfig,
-        systemd::Systemd, util_linux_login::UtilLinuxLogin,
+        linux_vorpal::LinuxVorpal, linux_vorpal_slim::LinuxVorpalSlim, meson::Meson, ninja::Ninja,
+        pkg_config::PkgConfig, protoc::Protoc, rust_toolchain::RustToolchain, systemd::Systemd,
+        util_linux_login::UtilLinuxLogin,
     },
     context::ConfigContext,
 };
@@ -28,6 +29,9 @@ impl VorpalIsoImage {
     /// Returns an error if a dependency or the ISO image fails to build.
     pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
         let linux_vorpal_slim = LinuxVorpalSlim::new().build(context).await?;
+        let linux_vorpal = LinuxVorpal::new().build(context).await?;
+        let rust_toolchain = RustToolchain::new().build(context).await?;
+        let protoc = Protoc::new().build(context).await?;
         let vorpal = Vorpal::new().build(context).await?;
         let cpython = Cpython::new().build(context).await?;
         let meson = Meson::new().with_cpython(&cpython).build(context).await?;
@@ -90,6 +94,7 @@ impl VorpalIsoImage {
             .with_artifacts(vec![&vorpal])
             .with_systemd(&systemd)
             .with_firmware(&firmware)
+            .with_store_artifacts(vec![&linux_vorpal, &rust_toolchain, &protoc])
             .with_overlays(vec![
                 &linux_pam,
                 &dbus_broker,

@@ -325,6 +325,9 @@ write_fstab() {
 install_to_target() {
     local TARGET=$1
     cp -a "$SQUASH_MOUNT/." "$TARGET/"
+    if [[ -d $TARGET/var/lib/vorpal ]]; then
+        chown -R 1000:1000 "$TARGET/var/lib/vorpal"
+    fi
 
     mkdir -p "$TARGET/etc" "$TARGET/home"
     write_fstab "$TARGET"
