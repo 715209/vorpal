@@ -179,8 +179,9 @@ Not all built-in artifacts are available in every SDK. The tables below indicate
 
 ### ISO images
 
-Use `IsoImage::with_systemd` to select systemd as PID 1 with networkd and
-resolved, and `IsoImage::with_firmware` to add a firmware overlay in either
+Use `IsoImage::with_systemd` to select systemd as PID 1 with networkd,
+resolved, D-Bus, and a PAM-backed logind session for `vorpal` on tty1.
+`IsoImage::with_firmware` and `IsoImage::with_overlays` add overlays in either
 init mode.
 
 | Artifact | Description | Rust | Go | Python | TypeScript |
@@ -188,21 +189,24 @@ init mode.
 | `Bc` | Arbitrary precision calculator used to build the kernel | ✅ | — | — | — |
 | `Busybox` | Static multi-call binary for the initramfs and PID 1 | ✅ | — | — | — |
 | `Bzip2` | Compressor needed to build BusyBox | ✅ | — | — | — |
+| `DbusBroker` | D-Bus message broker and bus runtime configuration | ✅ | — | — | — |
 | `Elfutils` | `libelf` library used by kernel host tools | ✅ | — | — | — |
+| `Expat` | XML parser used by D-Bus broker | ✅ | — | — | — |
 | `Flex` | Lexical analyzer generator used by the bootloader and kernel | ✅ | — | — | — |
 | `Gperf` | Perfect hash function generator used by systemd | ✅ | — | — | — |
 | `Grub` | BIOS and UEFI bootloader | ✅ | — | — | — |
-| `IsoImage` | Hybrid BIOS and UEFI bootable ISO image builder | ✅ | — | — | — |
+| `IsoImage` | Hybrid BIOS and UEFI bootable ISO image builder with optional overlays | ✅ | — | — | — |
 | `Jinja2` | Pure-Python template engine used by systemd | ✅ | — | — | — |
 | `Kmod` | Linux kernel module utilities used by systemd and the kernel | ✅ | — | — | — |
 | `Libcap` | Linux capabilities library used by systemd | ✅ | — | — | — |
 | `Libxcrypt` | Password hashing library used by systemd | ✅ | — | — | — |
 | `LinuxFirmware` | Selectable Linux firmware overlay | ✅ | — | — | — |
 | `LinuxKernel` | Linux kernel with ISO, overlay, and device support | ✅ | — | — | — |
+| `LinuxPam` | Linux-PAM modules and FHS overlay | ✅ | — | — | — |
 | `Meson` | Meson build system used by systemd and kmod | ✅ | — | — | — |
 | `Mtools` | DOS filesystem utilities used to create bootable media | ✅ | — | — | — |
 | `Ninja` | Ninja build system used by systemd and kmod | ✅ | — | — | — |
 | `PkgConfig` | `pkg-config` used by source-built libraries | ✅ | — | — | — |
 | `SquashfsTools` | SquashFS image creation and extraction utilities | ✅ | — | — | — |
-| `Systemd` | FHS overlay with systemd, networkd, and resolved | ✅ | — | — | — |
+| `Systemd` | FHS overlay with systemd, networkd, resolved, logind, and PAM integration | ✅ | — | — | — |
 | `Xorriso` | ISO 9660 image creation utility | ✅ | — | — | — |

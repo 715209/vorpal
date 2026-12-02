@@ -25,6 +25,7 @@ pub struct IsoImage<'a> {
     squashfs_tools: Option<&'a str>,
     systemd: Option<&'a str>,
     firmware: Option<&'a str>,
+    overlays: Vec<&'a str>,
     xorriso: Option<&'a str>,
 }
 
@@ -46,6 +47,7 @@ impl<'a> IsoImage<'a> {
             squashfs_tools: None,
             systemd: None,
             firmware: None,
+            overlays: vec![],
             xorriso: None,
         }
     }
@@ -99,6 +101,13 @@ impl<'a> IsoImage<'a> {
         self
     }
 
+    /// Adds overlay artifacts after the systemd and firmware overlays.
+    #[must_use]
+    pub fn with_overlays(mut self, overlays: Vec<&'a str>) -> Self {
+        self.overlays = overlays;
+        self
+    }
+
     /// Uses an existing Linux kernel artifact instead of building one.
     #[must_use]
     pub fn with_kernel(mut self, kernel: &'a str) -> Self {
@@ -140,6 +149,10 @@ impl<'a> IsoImage<'a> {
     ///
     /// Returns an error if the image name or init path is invalid, if a tool
     /// dependency fails to build, or if registering the image artifact fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "init-specific root filesystem setup belongs in one build script"
+    )]
     pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
         validate_name(self.name)?;
         if self
@@ -186,6 +199,12 @@ impl<'a> IsoImage<'a> {
         };
         let systemd = self.systemd.map(str::to_string);
         let firmware = self.firmware.map(str::to_string);
+        let overlay_paths = self
+            .overlays
+            .iter()
+            .map(|digest| get_env_key(digest))
+            .collect::<Vec<_>>()
+            .join(" ");
 
         let (serial, efi_platform, efi_binary, bios) = match context.get_system() {
             X8664Linux => ("ttyS0", "x86_64-efi", "BOOTX64.EFI", true),
@@ -228,6 +247,7 @@ impl<'a> IsoImage<'a> {
             SQUASHFS_TOOLS=\"{squashfs_tools_path}\"
             SYSTEMD=\"{systemd_path}\"
             FIRMWARE=\"{firmware_path}\"
+            OVERLAYS=\"{overlay_paths}\"
             XORRISO=\"{xorriso_path}\"
             STORE_PREFIX=var/lib/vorpal/store/artifact/output/{namespace}
             ROOT=\"$PWD/rootfs\"
@@ -265,6 +285,9 @@ impl<'a> IsoImage<'a> {
             if [ -n \"$FIRMWARE\" ]; then
                 \"$RSYNC/bin/rsync\" -aWK \"$FIRMWARE/\" \"$ROOT/\"
             fi
+            for overlay in $OVERLAYS; do
+                \"$RSYNC/bin/rsync\" -aWK \"$overlay/\" \"$ROOT/\"
+            done
 
             if [ -d \"$KERNEL/lib/modules\" ]; then
                 mkdir -p \"$ROOT/lib/modules\"
@@ -307,7 +330,51 @@ impl<'a> IsoImage<'a> {
             if [ \"$INIT_MODE\" = \"systemd\" ]; then
                 mkdir -p \"$ROOT/etc/systemd/network\" \
                     \"$ROOT/etc/systemd/system/getty@.service.d\" \
-                    \"$ROOT/etc/systemd/system/serial-getty@.service.d\"
+                    \"$ROOT/etc/systemd/system/serial-getty@.service.d\" \
+                    \"$ROOT/etc/systemd/system\" \"$ROOT/etc/systemd/user\" \
+                    \"$ROOT/etc/pam.d\" \"$ROOT/etc/tmpfiles.d\"
+                if ! grep -q '^vorpal:' \"$ROOT/etc/passwd\"; then
+                    printf 'vorpal:x:1000:1000:Vorpal User:/home/vorpal:/bin/bash\\n' \
+                        >> \"$ROOT/etc/passwd\"
+                fi
+                if ! grep -q '^vorpal:' \"$ROOT/etc/group\"; then
+                    printf 'vorpal:x:1000:\\n' >> \"$ROOT/etc/group\"
+                fi
+                for group in video audio input; do
+                    if grep -q \"^$group:\" \"$ROOT/etc/group\"; then
+                        awk -F: -v group=\"$group\" '
+                            BEGIN {{ OFS = \":\" }}
+                            $1 == group && index(\",\" $4 \",\", \",vorpal,\") == 0 {{
+                                $4 = $4 == \"\" ? \"vorpal\" : $4 \",vorpal\"
+                            }}
+                            {{ print }}
+                        ' \"$ROOT/etc/group\" > \"$ROOT/etc/group.tmp\"
+                        mv \"$ROOT/etc/group.tmp\" \"$ROOT/etc/group\"
+                    fi
+                done
+                if [ ! -e \"$ROOT/etc/shadow\" ]; then
+                    printf 'root::1::::::\\nvorpal::1::::::\\n' > \"$ROOT/etc/shadow\"
+                    chmod 0600 \"$ROOT/etc/shadow\"
+                fi
+                cat > \"$ROOT/etc/tmpfiles.d/vorpal-home.conf\" <<'EOF'
+            d /home/vorpal 0700 vorpal vorpal -
+            EOF
+                cat > \"$ROOT/etc/pam.d/login\" <<'EOF'
+            auth required pam_unix.so nullok
+            account required pam_unix.so
+            password required pam_unix.so nullok yescrypt
+            session required pam_loginuid.so
+            session optional pam_keyinit.so force revoke
+            session required pam_unix.so
+            session optional pam_umask.so silent
+            session optional pam_systemd.so
+            EOF
+                cat > \"$ROOT/etc/pam.d/other\" <<'EOF'
+            auth required pam_deny.so
+            account required pam_deny.so
+            password required pam_deny.so
+            session required pam_deny.so
+            EOF
                 ln -sfn /usr/lib/systemd/systemd \"$ROOT/sbin/init\"
                 cat > \"$ROOT/etc/os-release\" <<'EOF'
             NAME=\"Vorpal Linux\"
@@ -350,10 +417,39 @@ impl<'a> IsoImage<'a> {
             [Install]
             WantedBy=multi-user.target
             EOF
+                cat > \"$ROOT/etc/systemd/system/vorpal-autologin@.service\" <<'EOF'
+            [Unit]
+            Description=Vorpal autologin session on %I
+            After=systemd-user-sessions.service systemd-logind.service getty-pre.target
+            Conflicts=getty@%i.service
+
+            [Service]
+            User=vorpal
+            PAMName=login
+            WorkingDirectory=~
+            TTYPath=/dev/%I
+            TTYReset=yes
+            TTYVHangup=yes
+            TTYVTDisallocate=yes
+            StandardInput=tty
+            StandardOutput=tty
+            StandardError=journal
+            UtmpIdentifier=%I
+            UtmpMode=user
+            ExecStart=/bin/bash -l
+            Restart=always
+
+            [Install]
+            WantedBy=graphical.target multi-user.target
+            EOF
                 if ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
                     \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" enable \
                     systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
-                    vorpal-booted.service getty@tty1.service serial-getty@{serial}.service \
+                    dbus-broker.service vorpal-booted.service vorpal-autologin@tty1.service \
+                    serial-getty@{serial}.service \
+                    || ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
+                    \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" --global enable \
+                    dbus-broker.service \
                     || ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
                     \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" set-default multi-user.target; then
                     echo \"systemctl --root failed; enabling systemd units manually\" >&2
@@ -363,9 +459,14 @@ impl<'a> IsoImage<'a> {
                         ln -sfn \"/usr/lib/systemd/system/$unit\" \"$wants/$unit\"
                     done
                     ln -sfn /etc/systemd/system/vorpal-booted.service \"$wants/vorpal-booted.service\"
-                    ln -sfn /usr/lib/systemd/system/getty@.service \"$wants/getty@tty1.service\"
+                    ln -sfn /etc/systemd/system/vorpal-autologin@.service \
+                        \"$wants/vorpal-autologin@tty1.service\"
                     ln -sfn /usr/lib/systemd/system/serial-getty@.service \
                         \"$wants/serial-getty@{serial}.service\"
+                    ln -sfn /usr/lib/systemd/system/dbus-broker.service \
+                        \"$ROOT/etc/systemd/system/dbus.service\"
+                    ln -sfn /usr/lib/systemd/user/dbus-broker.service \
+                        \"$ROOT/etc/systemd/user/dbus.service\"
                     ln -sfn /usr/lib/systemd/system/multi-user.target \
                         \"$ROOT/etc/systemd/system/default.target\"
                 fi
@@ -555,6 +656,7 @@ impl<'a> IsoImage<'a> {
             squashfs_tools_path = squashfs_tools_path,
             systemd_path = systemd_path,
             firmware_path = firmware_path,
+            overlay_paths = overlay_paths,
             xorriso_path = xorriso_path,
         };
 
@@ -571,6 +673,7 @@ impl<'a> IsoImage<'a> {
         step_artifacts.extend(self.artifacts.iter().map(std::string::ToString::to_string));
         step_artifacts.extend(systemd);
         step_artifacts.extend(firmware);
+        step_artifacts.extend(self.overlays.iter().map(std::string::ToString::to_string));
         let step = step::shell(context, &step_artifacts, &[], script, &[]).await?;
 
         Artifact::new(self.name, vec![step], vec![Aarch64Linux, X8664Linux])

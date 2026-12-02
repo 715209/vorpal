@@ -18,8 +18,12 @@ pub mod clippy;
 pub mod cpython;
 /// Artifact for the `crane` OCI image tool.
 pub mod crane;
+/// Artifact for the D-Bus message bus broker.
+pub mod dbus_broker;
 /// Artifact for elfutils' `libelf`.
 pub mod elfutils;
+/// Artifact for the Expat XML parser library.
+pub mod expat;
 /// Artifact for GNU Flex.
 pub mod flex;
 /// Artifact for the GitHub CLI (`gh`).
@@ -56,6 +60,8 @@ pub mod linux_debian;
 pub mod linux_firmware;
 /// Artifact for a Linux kernel.
 pub mod linux_kernel;
+/// Artifact for Linux-PAM.
+pub mod linux_pam;
 /// Artifact for the `linux-vorpal` sandbox root filesystem.
 pub mod linux_vorpal;
 /// Artifact for the slimmed-down `linux-vorpal` sandbox root filesystem.

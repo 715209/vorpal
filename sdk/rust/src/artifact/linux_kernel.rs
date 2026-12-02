@@ -136,7 +136,8 @@ impl<'a> LinuxKernel<'a> {
             for option in CGROUPS FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR \
                 INOTIFY_USER SIGNALFD TIMERFD EPOLL NET UNIX INET IPV6 PACKET \
                 SECCOMP SECCOMP_FILTER FW_LOADER MODULES MODULE_UNLOAD NETDEVICES \
-                ETHERNET NET_VENDOR_REALTEK NET_VENDOR_INTEL; do
+                ETHERNET NET_VENDOR_REALTEK NET_VENDOR_INTEL INPUT_EVDEV VT \
+                UNIX98_PTYS KEYS; do
                 if ! grep -qx \"CONFIG_$option=y\" .config; then
                     config_errors=\"$config_errors CONFIG_$option=y\"
                 fi
@@ -253,6 +254,10 @@ fn kernel_config_commands(
         "ETHERNET",
         "NET_VENDOR_REALTEK",
         "NET_VENDOR_INTEL",
+        "INPUT_EVDEV",
+        "VT",
+        "UNIX98_PTYS",
+        "KEYS",
     ];
     let builtin_config_commands = config_options
         .iter()
