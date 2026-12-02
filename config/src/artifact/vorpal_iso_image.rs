@@ -2,10 +2,11 @@ use crate::artifact::vorpal::Vorpal;
 use anyhow::Result;
 use vorpal_sdk::{
     artifact::{
-        cpython::Cpython, dbus_broker::DbusBroker, expat::Expat, iso_image::IsoImage,
+        bubblewrap::Bubblewrap, cpython::Cpython, dbus_broker::DbusBroker, dosfstools::Dosfstools,
+        e2fsprogs::E2fsprogs, expat::Expat, iso_image::IsoImage, libcap::Libcap,
         libxcrypt::Libxcrypt, linux_firmware::LinuxFirmware, linux_pam::LinuxPam,
         linux_vorpal_slim::LinuxVorpalSlim, meson::Meson, ninja::Ninja, pkg_config::PkgConfig,
-        systemd::Systemd,
+        systemd::Systemd, util_linux_login::UtilLinuxLogin,
     },
     context::ConfigContext,
 };
@@ -33,6 +34,7 @@ impl VorpalIsoImage {
         let ninja = Ninja::new().build(context).await?;
         let pkg_config = PkgConfig::new().build(context).await?;
         let libxcrypt = Libxcrypt::new().build(context).await?;
+        let libcap = Libcap::new().build(context).await?;
         let expat = Expat::new().build(context).await?;
         let linux_pam = LinuxPam::new()
             .with_cpython(&cpython)
@@ -47,6 +49,7 @@ impl VorpalIsoImage {
             .with_meson(&meson)
             .with_ninja(&ninja)
             .with_pkg_config(&pkg_config)
+            .with_libcap(&libcap)
             .with_libxcrypt(&libxcrypt)
             .with_linux_pam(&linux_pam)
             .build(context)
@@ -58,6 +61,21 @@ impl VorpalIsoImage {
             .with_pkg_config(&pkg_config)
             .with_expat(&expat)
             .with_systemd(&systemd)
+            .build(context)
+            .await?;
+        let e2fsprogs = E2fsprogs::new().build(context).await?;
+        let dosfstools = Dosfstools::new().build(context).await?;
+        let bubblewrap = Bubblewrap::new()
+            .with_cpython(&cpython)
+            .with_libcap(&libcap)
+            .with_meson(&meson)
+            .with_ninja(&ninja)
+            .with_pkg_config(&pkg_config)
+            .build(context)
+            .await?;
+        let util_linux_login = UtilLinuxLogin::new()
+            .with_linux_pam(&linux_pam)
+            .with_libxcrypt(&libxcrypt)
             .build(context)
             .await?;
         let firmware = LinuxFirmware::new()
@@ -72,7 +90,14 @@ impl VorpalIsoImage {
             .with_artifacts(vec![&vorpal])
             .with_systemd(&systemd)
             .with_firmware(&firmware)
-            .with_overlays(vec![&linux_pam, &dbus_broker])
+            .with_overlays(vec![
+                &linux_pam,
+                &dbus_broker,
+                &e2fsprogs,
+                &dosfstools,
+                &bubblewrap,
+                &util_linux_login,
+            ])
             .build(context)
             .await
     }

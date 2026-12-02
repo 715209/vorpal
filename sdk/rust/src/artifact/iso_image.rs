@@ -221,6 +221,13 @@ impl<'a> IsoImage<'a> {
         } else {
             "busybox"
         };
+        let installer_script = if systemd.is_some() {
+            include_str!("vorpal-install.sh")
+                .replace("{serial}", serial)
+                .replace("{efi_binary}", efi_binary)
+        } else {
+            String::new()
+        };
         let namespace = context.get_artifact_namespace();
         let busybox_path = get_env_key(&busybox);
         let grub_path = get_env_key(&grub);
@@ -375,6 +382,20 @@ impl<'a> IsoImage<'a> {
             password required pam_deny.so
             session required pam_deny.so
             EOF
+                for pam_file in su su-l; do
+                    cat > \"$ROOT/etc/pam.d/$pam_file\" <<'EOF'
+            auth sufficient pam_rootok.so
+            auth required pam_unix.so nullok
+            account required pam_unix.so
+            session required pam_unix.so
+            EOF
+                done
+                for pam_file in runuser runuser-l; do
+                    cat > \"$ROOT/etc/pam.d/$pam_file\" <<'EOF'
+            auth sufficient pam_rootok.so
+            session required pam_unix.so
+            EOF
+                done
                 ln -sfn /usr/lib/systemd/systemd \"$ROOT/sbin/init\"
                 cat > \"$ROOT/etc/os-release\" <<'EOF'
             NAME=\"Vorpal Linux\"
@@ -442,11 +463,46 @@ impl<'a> IsoImage<'a> {
             [Install]
             WantedBy=graphical.target multi-user.target
             EOF
-                if ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
-                    \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" enable \
-                    systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
+                if [ -L \"$ROOT/usr/local/bin/vorpal\" ]; then
+                    cat > \"$ROOT/etc/systemd/system/vorpal.service\" <<'EOF'
+            [Unit]
+            Description=Vorpal Build System Services
+            After=network.target
+
+            [Service]
+            Type=simple
+            User=vorpal
+            StateDirectory=vorpal
+            Environment=PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+            ExecStartPre=/usr/local/bin/vorpal system keys generate
+            ExecStart=/usr/local/bin/vorpal system services start --services agent,registry,worker
+            Restart=on-failure
+            RestartSec=5
+
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+                fi
+                mkdir -p \"$ROOT/usr/local/sbin\"
+                cat > \"$ROOT/usr/local/sbin/vorpal-install\" <<'INSTALLER_EOF'
+            {installer_script}
+            INSTALLER_EOF
+                chmod 0755 \"$ROOT/usr/local/sbin/vorpal-install\"
+                if [ -d \"$ROOT/bin\" ] && [ ! -L \"$ROOT/bin\" ]; then
+                    ln -sfn /usr/bin/login \"$ROOT/bin/login\"
+                fi
+                if [ -f \"$ROOT/usr/bin/su\" ]; then
+                    chmod 4755 \"$ROOT/usr/bin/su\"
+                fi
+
+                set -- systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
                     dbus-broker.service vorpal-booted.service vorpal-autologin@tty1.service \
-                    serial-getty@{serial}.service \
+                    serial-getty@{serial}.service
+                if [ -f \"$ROOT/etc/systemd/system/vorpal.service\" ]; then
+                    set -- \"$@\" vorpal.service
+                fi
+                if ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
+                    \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" enable \"$@\" \
                     || ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
                     \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" --global enable \
                     dbus-broker.service \
@@ -463,6 +519,9 @@ impl<'a> IsoImage<'a> {
                         \"$wants/vorpal-autologin@tty1.service\"
                     ln -sfn /usr/lib/systemd/system/serial-getty@.service \
                         \"$wants/serial-getty@{serial}.service\"
+                    if [ -f \"$ROOT/etc/systemd/system/vorpal.service\" ]; then
+                        ln -sfn /etc/systemd/system/vorpal.service \"$wants/vorpal.service\"
+                    fi
                     ln -sfn /usr/lib/systemd/system/dbus-broker.service \
                         \"$ROOT/etc/systemd/system/dbus.service\"
                     ln -sfn /usr/lib/systemd/user/dbus-broker.service \
@@ -501,9 +560,6 @@ impl<'a> IsoImage<'a> {
             export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
             EOF
 
-            \"$SQUASHFS_TOOLS/bin/mksquashfs\" \"$ROOT\" \"$ISO/vorpal/rootfs.squashfs\" \
-                -comp xz -noappend -all-root -no-xattrs
-
             mkdir -p \"$INITRAMFS/bin\" \"$INITRAMFS/dev\" \"$INITRAMFS/proc\" \
                 \"$INITRAMFS/sys\" \"$INITRAMFS/mnt/iso\" \"$INITRAMFS/mnt/squash\" \
                 \"$INITRAMFS/mnt/rw\" \"$INITRAMFS/mnt/root\"
@@ -526,6 +582,35 @@ impl<'a> IsoImage<'a> {
             grep -qs ' /sys ' /proc/mounts || rescue \"could not mount sysfs\"
             mount -t devtmpfs devtmpfs /dev 2>/dev/null || :
             grep -qs ' /dev ' /proc/mounts || rescue \"could not mount devtmpfs\"
+
+            INIT_PATH={init_path}
+            ROOT_SPEC=
+            ROOTFSTYPE=ext4
+            for cmdline_arg in $(cat /proc/cmdline); do
+                case \"$cmdline_arg\" in
+                    root=*) ROOT_SPEC=${{cmdline_arg#root=}} ;;
+                    rootfstype=*) ROOTFSTYPE=${{cmdline_arg#rootfstype=}} ;;
+                esac
+            done
+            if [ -n \"$ROOT_SPEC\" ]; then
+                root_device=
+                attempt=0
+                while [ \"$attempt\" -lt 30 ]; do
+                    root_device=$(findfs \"$ROOT_SPEC\" 2>/dev/null || :)
+                    [ -n \"$root_device\" ] && break
+                    attempt=$((attempt + 1))
+                    sleep 1
+                done
+                [ -n \"$root_device\" ] || rescue \"could not find root device $ROOT_SPEC\"
+                mount -t \"$ROOTFSTYPE\" -o rw \"$root_device\" /mnt/root \
+                    || rescue \"could not mount root device $ROOT_SPEC\"
+                mount --move /dev /mnt/root/dev \
+                    || rescue \"could not move /dev into the new root\"
+                umount /proc || rescue \"could not unmount proc\"
+                umount /sys || rescue \"could not unmount sysfs\"
+                exec switch_root /mnt/root \"$INIT_PATH\"
+                rescue \"switch_root failed\"
+            fi
 
             found_iso=
             attempt=0
@@ -555,7 +640,6 @@ impl<'a> IsoImage<'a> {
             mount --move /dev /mnt/root/dev || rescue \"could not move /dev into the new root\"
             umount /proc
             umount /sys
-            INIT_PATH={init_path}
             exec switch_root /mnt/root \"$INIT_PATH\"
             rescue \"switch_root failed\"
             EOF
@@ -593,6 +677,24 @@ impl<'a> IsoImage<'a> {
                 -o \"$PWD/{efi_binary}\" \\
                 $GRUB_MODULES
 
+            if [ \"$INIT_MODE\" = \"systemd\" ]; then
+                mkdir -p \"$ROOT/usr/lib/vorpal-install\"
+                cp \"$ISO/boot/vmlinuz\" \"$ROOT/usr/lib/vorpal-install/vmlinuz\"
+                cp \"$ISO/boot/initrd.img\" \"$ROOT/usr/lib/vorpal-install/initrd.img\"
+                cat > \"$PWD/disk-early.cfg\" <<'EOF'
+            search --no-floppy --set=root --file /EFI/vorpal/grub.cfg
+            set prefix=($root)/EFI/vorpal
+            configfile ($root)/EFI/vorpal/grub.cfg
+            EOF
+                \"$GRUB/bin/grub-mkimage\" \\
+                    -d \"$GRUB/lib/grub/{efi_platform}\" \\
+                    -O {efi_platform} \\
+                    -p /EFI/vorpal \\
+                    -c \"$PWD/disk-early.cfg\" \\
+                    -o \"$ROOT/usr/lib/vorpal-install/{efi_binary}\" \\
+                    $GRUB_MODULES
+            fi
+
             EFI_IMG=\"$PWD/efiboot.img\"
             rm -f \"$EFI_IMG\"
             truncate -s 8M \"$EFI_IMG\"
@@ -600,6 +702,9 @@ impl<'a> IsoImage<'a> {
             \"$MTOOLS/bin/mformat\" -i \"$EFI_IMG\" -t 256 -h 2 -s 32 ::
             \"$MTOOLS/bin/mmd\" -i \"$EFI_IMG\" ::/EFI ::/EFI/BOOT
             \"$MTOOLS/bin/mcopy\" -i \"$EFI_IMG\" \"$PWD/{efi_binary}\" ::/EFI/BOOT/{efi_binary}
+
+            \"$SQUASHFS_TOOLS/bin/mksquashfs\" \"$ROOT\" \"$ISO/vorpal/rootfs.squashfs\" \
+                -comp xz -noappend -all-root -no-xattrs
 
             if [ \"{bios_mode}\" = \"enabled\" ]; then
                 mkdir -p \"$ISO/boot/grub/i386-pc\"
@@ -658,6 +763,7 @@ impl<'a> IsoImage<'a> {
             firmware_path = firmware_path,
             overlay_paths = overlay_paths,
             xorriso_path = xorriso_path,
+            installer_script = installer_script,
         };
 
         let mut step_artifacts = vec![

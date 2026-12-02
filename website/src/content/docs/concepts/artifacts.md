@@ -181,6 +181,8 @@ Not all built-in artifacts are available in every SDK. The tables below indicate
 
 Use `IsoImage::with_systemd` to select systemd as PID 1 with networkd,
 resolved, D-Bus, and a PAM-backed logind session for `vorpal` on tty1.
+Systemd-mode images also include the UEFI-only `vorpal-install` disk installer
+and support booting the installed system directly from its ext4 root partition.
 `IsoImage::with_firmware` and `IsoImage::with_overlays` add overlays in either
 init mode.
 
@@ -188,14 +190,17 @@ init mode.
 |----------|-------------|:----:|:--:|:------:|:----------:|
 | `Bc` | Arbitrary precision calculator used to build the kernel | ✅ | — | — | — |
 | `Busybox` | Static multi-call binary for the initramfs and PID 1 | ✅ | — | — | — |
+| `Bubblewrap` | Sandbox utility used by the disk installer environment | ✅ | — | — | — |
 | `Bzip2` | Compressor needed to build BusyBox | ✅ | — | — | — |
 | `DbusBroker` | D-Bus message broker and bus runtime configuration | ✅ | — | — | — |
+| `Dosfstools` | FAT filesystem formatting and checking tools | ✅ | — | — | — |
 | `Elfutils` | `libelf` library used by kernel host tools | ✅ | — | — | — |
+| `E2fsprogs` | ext2/3/4 filesystem formatting and checking tools | ✅ | — | — | — |
 | `Expat` | XML parser used by D-Bus broker | ✅ | — | — | — |
 | `Flex` | Lexical analyzer generator used by the bootloader and kernel | ✅ | — | — | — |
 | `Gperf` | Perfect hash function generator used by systemd | ✅ | — | — | — |
 | `Grub` | BIOS and UEFI bootloader | ✅ | — | — | — |
-| `IsoImage` | Hybrid BIOS and UEFI bootable ISO image builder with optional overlays | ✅ | — | — | — |
+| `IsoImage` | Hybrid BIOS/UEFI ISO builder with optional systemd-mode disk installer | ✅ | — | — | — |
 | `Jinja2` | Pure-Python template engine used by systemd | ✅ | — | — | — |
 | `Kmod` | Linux kernel module utilities used by systemd and the kernel | ✅ | — | — | — |
 | `Libcap` | Linux capabilities library used by systemd | ✅ | — | — | — |
@@ -209,4 +214,5 @@ init mode.
 | `PkgConfig` | `pkg-config` used by source-built libraries | ✅ | — | — | — |
 | `SquashfsTools` | SquashFS image creation and extraction utilities | ✅ | — | — | — |
 | `Systemd` | FHS overlay with systemd, networkd, resolved, logind, and PAM integration | ✅ | — | — | — |
+| `UtilLinuxLogin` | Login, su, sulogin, and runuser tools for PAM sessions | ✅ | — | — | — |
 | `Xorriso` | ISO 9660 image creation utility | ✅ | — | — | — |

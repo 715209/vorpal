@@ -4,6 +4,8 @@ use indoc::formatdoc;
 
 /// Artifact for the `bc` arbitrary precision calculator.
 pub mod bc;
+/// Artifact for Bubblewrap, installed as an FHS overlay.
+pub mod bubblewrap;
 /// Artifact for the Bun JavaScript runtime.
 pub mod bun;
 /// Artifact for the `BusyBox` multi-call binary.
@@ -20,6 +22,10 @@ pub mod cpython;
 pub mod crane;
 /// Artifact for the D-Bus message bus broker.
 pub mod dbus_broker;
+/// Artifact for FAT filesystem utilities.
+pub mod dosfstools;
+/// Artifact for the ext2/3/4 filesystem utilities.
+pub mod e2fsprogs;
 /// Artifact for elfutils' `libelf`.
 pub mod elfutils;
 /// Artifact for the Expat XML parser library.
@@ -110,6 +116,8 @@ pub mod step;
 pub mod system;
 /// Artifact for systemd PID 1 and its selected services.
 pub mod systemd;
+/// Artifact for util-linux login tools.
+pub mod util_linux_login;
 /// Artifact for the `uv` Python package manager.
 pub mod uv;
 /// Artifact for GNU xorriso.

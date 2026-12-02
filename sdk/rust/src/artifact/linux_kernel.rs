@@ -137,7 +137,7 @@ impl<'a> LinuxKernel<'a> {
                 INOTIFY_USER SIGNALFD TIMERFD EPOLL NET UNIX INET IPV6 PACKET \
                 SECCOMP SECCOMP_FILTER FW_LOADER MODULES MODULE_UNLOAD NETDEVICES \
                 ETHERNET NET_VENDOR_REALTEK NET_VENDOR_INTEL INPUT_EVDEV VT \
-                UNIX98_PTYS KEYS; do
+                UNIX98_PTYS KEYS BLK_DEV_LOOP USER_NS NLS NLS_CODEPAGE_437; do
                 if ! grep -qx \"CONFIG_$option=y\" .config; then
                     config_errors=\"$config_errors CONFIG_$option=y\"
                 fi
@@ -204,6 +204,8 @@ fn kernel_config_commands(
         "DEVTMPFS",
         "DEVTMPFS_MOUNT",
         "BLK_DEV_LOOP",
+        "NLS",
+        "NLS_CODEPAGE_437",
         "SQUASHFS",
         "SQUASHFS_XZ",
         "SQUASHFS_ZLIB",
@@ -254,6 +256,7 @@ fn kernel_config_commands(
         "ETHERNET",
         "NET_VENDOR_REALTEK",
         "NET_VENDOR_INTEL",
+        "USER_NS",
         "INPUT_EVDEV",
         "VT",
         "UNIX98_PTYS",
