@@ -138,7 +138,7 @@ impl<'a> LinuxKernel<'a> {
                 SECCOMP SECCOMP_FILTER FW_LOADER MODULES MODULE_UNLOAD NETDEVICES \
                 ETHERNET NET_VENDOR_REALTEK NET_VENDOR_INTEL INPUT_EVDEV VT \
                 UNIX98_PTYS KEYS BLK_DEV_LOOP USER_NS NLS NLS_CODEPAGE_437 \
-                DRM DRM_KMS_HELPER DRM_TTM DRM_TTM_HELPER DRM_GEM_SHMEM_HELPER \
+                DRM DRM_KMS_HELPER DRM_GEM_SHMEM_HELPER \
                 DRM_FBDEV_EMULATION SYSFB_SIMPLEFB FRAMEBUFFER_CONSOLE \
                 DRM_VIRTIO_GPU VIRTIO_INPUT; do
                 if ! grep -qx \"CONFIG_$option=y\" .config; then
@@ -241,8 +241,6 @@ fn kernel_config_commands(
         "EFI_STUB",
         "DRM",
         "DRM_KMS_HELPER",
-        "DRM_TTM",
-        "DRM_TTM_HELPER",
         "DRM_GEM_SHMEM_HELPER",
         "DRM_SIMPLEDRM",
         "DRM_FBDEV_EMULATION",
