@@ -139,7 +139,7 @@ fn render_script(
         DRIVER_LIB=\"$VORPAL_OUTPUT/usr/lib/opengl-driver/lib\"
         test -e \"$DRIVER_LIB/libEGL.so.1\"
         test -e \"$DRIVER_LIB/libGLESv2.so.2\"
-        if ! strings \"$DRIVER_LIB/libEGL.so.1\" | grep -Fq \"/usr/lib/opengl-driver/share/glvnd/egl_vendor.d\"; then
+        if ! grep -aFq \"/usr/lib/opengl-driver/share/glvnd/egl_vendor.d\" \"$DRIVER_LIB/libEGL.so.1\"; then
             echo \"libEGL does not contain the configured EGL vendor search path\" >&2
             exit 1
         fi"
