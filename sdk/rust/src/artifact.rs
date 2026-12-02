@@ -32,28 +32,44 @@ pub mod go;
 pub mod goimports;
 /// Artifact for the `gopls` Go language server.
 pub mod gopls;
+/// Artifact for GNU `gperf`.
+pub mod gperf;
 /// Artifact for the `grpcurl` gRPC client tool.
 pub mod grpcurl;
 /// Artifact for the GRUB bootloader.
 pub mod grub;
 /// Artifact for building bootable ISO images.
 pub mod iso_image;
+/// Artifact for the pure-Python Jinja2 package.
+pub mod jinja2;
+/// Artifact for Linux kernel module utilities.
+pub mod kmod;
 /// Language-specific artifact builders (Go, Python, Rust, TypeScript).
 pub mod language;
+/// Artifact for Linux capabilities support.
+pub mod libcap;
 /// Artifact for the Debian Linux base image.
 pub mod linux_debian;
+/// Artifact for the Linux firmware tree.
+pub mod linux_firmware;
 /// Artifact for a Linux kernel.
 pub mod linux_kernel;
 /// Artifact for the `linux-vorpal` sandbox root filesystem.
 pub mod linux_vorpal;
 /// Artifact for the slimmed-down `linux-vorpal` sandbox root filesystem.
 pub mod linux_vorpal_slim;
+/// Artifact for the Meson build system.
+pub mod meson;
 /// Artifact for GNU mtools.
 pub mod mtools;
+/// Artifact for the Ninja build system.
+pub mod ninja;
 /// Artifact for the Node.js JavaScript runtime.
 pub mod nodejs;
 /// Artifact for building OCI container images.
 pub mod oci_image;
+/// Artifact for `pkg-config`, built from source.
+pub mod pkg_config;
 /// Artifact for the pnpm package manager.
 pub mod pnpm;
 /// Artifact for the Protocol Buffers compiler (`protoc`).
@@ -84,6 +100,8 @@ pub mod staticcheck;
 pub mod step;
 /// Target system parsing and normalization.
 pub mod system;
+/// Artifact for systemd PID 1 and its selected services.
+pub mod systemd;
 /// Artifact for the `uv` Python package manager.
 pub mod uv;
 /// Artifact for GNU xorriso.

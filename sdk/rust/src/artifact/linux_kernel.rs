@@ -1,7 +1,8 @@
 use crate::{
     api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
     artifact::{
-        bc::Bc, elfutils::Elfutils, flex::Flex, get_env_key, step, Artifact, ArtifactSource,
+        bc::Bc, elfutils::Elfutils, flex::Flex, get_env_key, kmod::Kmod, step, Artifact,
+        ArtifactSource,
     },
     context::ConfigContext,
 };
@@ -15,6 +16,7 @@ pub struct LinuxKernel<'a> {
     config: Vec<&'a str>,
     elfutils: Option<&'a str>,
     flex: Option<&'a str>,
+    kmod: Option<&'a str>,
 }
 
 impl<'a> LinuxKernel<'a> {
@@ -45,6 +47,13 @@ impl<'a> LinuxKernel<'a> {
         self
     }
 
+    /// Uses an existing kmod artifact instead of building one.
+    #[must_use]
+    pub fn with_kmod(mut self, kmod: &'a str) -> Self {
+        self.kmod = Some(kmod);
+        self
+    }
+
     /// Applies additional `CONFIG_*` assignments after the built-in settings.
     #[must_use]
     pub fn with_config(mut self, config: Vec<&'a str>) -> Self {
@@ -57,6 +66,10 @@ impl<'a> LinuxKernel<'a> {
     /// # Errors
     ///
     /// Returns an error if a dependency, source, configuration override, or artifact fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "kernel configuration and module installation form one build step"
+    )]
     pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
         let bc = match self.bc {
             Some(digest) => digest.to_string(),
@@ -69,6 +82,10 @@ impl<'a> LinuxKernel<'a> {
         let flex = match self.flex {
             Some(digest) => digest.to_string(),
             None => Flex::new().build(context).await?,
+        };
+        let kmod = match self.kmod {
+            Some(digest) => digest.to_string(),
+            None => Kmod::new().build(context).await?,
         };
 
         let (arch, kernel_image, serial_config, serial_console) = match context.get_system() {
@@ -87,7 +104,7 @@ impl<'a> LinuxKernel<'a> {
             _ => anyhow::bail!("unsupported system for linux-kernel artifact"),
         };
 
-        let (builtin_config_commands, override_commands) =
+        let (builtin_config_commands, module_config_commands, override_commands) =
             kernel_config_commands(serial_config, serial_console, &self.config)?;
 
         let name = "linux-kernel";
@@ -96,6 +113,7 @@ impl<'a> LinuxKernel<'a> {
         let path = format!("https://sdk.vorpal.build/source/{source_name}-{version}.tar.xz");
         let source = ArtifactSource::new(source_name, &path).build();
         let elfutils_path = get_env_key(&elfutils);
+        let kmod_path = get_env_key(&kmod);
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT/boot\"
             pushd ./source/{source_name}/{source_name}-{version}
@@ -106,23 +124,64 @@ impl<'a> LinuxKernel<'a> {
             scripts/config --disable CONFIG_DEBUG_INFO_BTF
             scripts/config --set-str CONFIG_SYSTEM_TRUSTED_KEYS \"\"
             scripts/config --set-str CONFIG_SYSTEM_REVOCATION_KEYS \"\"
+            {module_config_commands}
+            scripts/config --disable CONFIG_MODULE_COMPRESS
+            scripts/config --disable CONFIG_MODULE_COMPRESS_GZIP
+            scripts/config --disable CONFIG_MODULE_COMPRESS_XZ
+            scripts/config --disable CONFIG_MODULE_COMPRESS_ZSTD
             {override_commands}
             make ARCH={arch} olddefconfig
+
+            config_errors=\"\"
+            for option in CGROUPS FHANDLE AUTOFS_FS TMPFS_POSIX_ACL TMPFS_XATTR \
+                INOTIFY_USER SIGNALFD TIMERFD EPOLL NET UNIX INET IPV6 PACKET \
+                SECCOMP SECCOMP_FILTER FW_LOADER MODULES MODULE_UNLOAD NETDEVICES \
+                ETHERNET NET_VENDOR_REALTEK NET_VENDOR_INTEL; do
+                if ! grep -qx \"CONFIG_$option=y\" .config; then
+                    config_errors=\"$config_errors CONFIG_$option=y\"
+                fi
+            done
+            for option in R8169 REALTEK_PHY E1000 E1000E IGB IGC; do
+                if ! grep -qx \"CONFIG_$option=m\" .config; then
+                    config_errors=\"$config_errors CONFIG_$option=m\"
+                fi
+            done
+            if [ -n \"$config_errors\" ]; then
+                echo \"kernel options did not resolve as requested:$config_errors\" >&2
+                exit 1
+            fi
+            if grep -Eq '^CONFIG_MODULE_COMPRESS(_[A-Z0-9_]+)?=' .config; then
+                echo \"kernel module compression remains enabled\" >&2
+                exit 1
+            fi
 
             export PKG_CONFIG_PATH=\"{elfutils_path}/lib/pkgconfig\"
             make ARCH={arch} \
                 HOSTCFLAGS=\"-I{elfutils_path}/include\" \
                 HOSTLDFLAGS=\"-L{elfutils_path}/lib -Wl,-rpath,{elfutils_path}/lib\" \
                 -j$(nproc)
-            make ARCH={arch} modules_install \
+            DEPMOD=\"{kmod_path}/sbin/depmod\" \
+                LD_LIBRARY_PATH=\"{kmod_path}/lib\" \
+                make ARCH={arch} modules_install \
                 INSTALL_MOD_PATH=\"$VORPAL_OUTPUT\" \
                 INSTALL_MOD_STRIP=1
+
+            KERNEL_RELEASE=$(make ARCH={arch} -s kernelrelease)
+            test -s \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE/modules.dep\"
+            if ! find \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE\" -type f -name '*.ko' -print -quit | grep -q .; then
+                echo \"no uncompressed kernel modules were installed\" >&2
+                exit 1
+            fi
+            if find \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE\" -type f -name '*.ko.*' -print -quit | grep -q .; then
+                echo \"compressed kernel modules were installed\" >&2
+                exit 1
+            fi
 
             cp {kernel_image} \"$VORPAL_OUTPUT/boot/vmlinuz\"
             cp .config \"$VORPAL_OUTPUT/boot/config\"
             cp System.map \"$VORPAL_OUTPUT/boot/System.map\"",
         };
-        let step_artifacts = vec![bc, elfutils, flex];
+        let step_artifacts = vec![bc, elfutils, flex, kmod];
         let steps = vec![step::shell(context, &step_artifacts, &[], script, &[]).await?];
 
         Artifact::new(name, steps, vec![Aarch64Linux, X8664Linux])
@@ -137,7 +196,7 @@ fn kernel_config_commands(
     serial_config: &str,
     serial_console: &str,
     overrides: &[&str],
-) -> Result<(String, String)> {
+) -> Result<(String, String, String)> {
     let config_options = [
         "BLK_DEV_INITRD",
         "RD_GZIP",
@@ -171,10 +230,39 @@ fn kernel_config_commands(
         "FRAMEBUFFER_CONSOLE",
         serial_config,
         serial_console,
+        "CGROUPS",
+        "FHANDLE",
+        "AUTOFS_FS",
+        "TMPFS_POSIX_ACL",
+        "TMPFS_XATTR",
+        "INOTIFY_USER",
+        "SIGNALFD",
+        "TIMERFD",
+        "EPOLL",
+        "NET",
+        "UNIX",
+        "INET",
+        "IPV6",
+        "PACKET",
+        "SECCOMP",
+        "SECCOMP_FILTER",
+        "FW_LOADER",
+        "MODULES",
+        "MODULE_UNLOAD",
+        "NETDEVICES",
+        "ETHERNET",
+        "NET_VENDOR_REALTEK",
+        "NET_VENDOR_INTEL",
     ];
     let builtin_config_commands = config_options
         .iter()
         .map(|option| format!("scripts/config --enable CONFIG_{option}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let module_options = ["R8169", "REALTEK_PHY", "E1000", "E1000E", "IGB", "IGC"];
+    let module_config_commands = module_options
+        .iter()
+        .map(|option| format!("scripts/config --module CONFIG_{option}"))
         .collect::<Vec<_>>()
         .join("\n");
     let override_commands = overrides
@@ -183,7 +271,11 @@ fn kernel_config_commands(
         .collect::<Result<Vec<_>>>()?
         .join("\n");
 
-    Ok((builtin_config_commands, override_commands))
+    Ok((
+        builtin_config_commands,
+        module_config_commands,
+        override_commands,
+    ))
 }
 
 fn config_command(config: &str) -> Result<String> {

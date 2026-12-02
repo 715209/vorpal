@@ -23,6 +23,8 @@ pub struct IsoImage<'a> {
     rootfs: &'a str,
     rsync: Option<&'a str>,
     squashfs_tools: Option<&'a str>,
+    systemd: Option<&'a str>,
+    firmware: Option<&'a str>,
     xorriso: Option<&'a str>,
 }
 
@@ -42,6 +44,8 @@ impl<'a> IsoImage<'a> {
             rootfs,
             rsync: None,
             squashfs_tools: None,
+            systemd: None,
+            firmware: None,
             xorriso: None,
         }
     }
@@ -78,6 +82,20 @@ impl<'a> IsoImage<'a> {
     #[must_use]
     pub fn with_init(mut self, init: &'a str) -> Self {
         self.init = Some(init);
+        self
+    }
+
+    /// Uses systemd as PID 1 and configures its network services.
+    #[must_use]
+    pub fn with_systemd(mut self, systemd: &'a str) -> Self {
+        self.systemd = Some(systemd);
+        self
+    }
+
+    /// Adds a firmware overlay, regardless of the selected init mode.
+    #[must_use]
+    pub fn with_firmware(mut self, firmware: &'a str) -> Self {
+        self.firmware = Some(firmware);
         self
     }
 
@@ -130,6 +148,9 @@ impl<'a> IsoImage<'a> {
         {
             bail!("ISO image init path must be absolute and contain no control characters");
         }
+        if self.systemd.is_some() && self.init.is_some() {
+            bail!("ISO image cannot combine systemd with a custom init path");
+        }
 
         let needs_flex = self.kernel.is_none() || self.grub.is_none();
         let flex = if needs_flex {
@@ -163,6 +184,8 @@ impl<'a> IsoImage<'a> {
             Some(digest) => digest.to_string(),
             None => Xorriso::new().build(context).await?,
         };
+        let systemd = self.systemd.map(str::to_string);
+        let firmware = self.firmware.map(str::to_string);
 
         let (serial, efi_platform, efi_binary, bios) = match context.get_system() {
             X8664Linux => ("ttyS0", "x86_64-efi", "BOOTX64.EFI", true),
@@ -172,7 +195,9 @@ impl<'a> IsoImage<'a> {
         let bios_mode = if bios { "enabled" } else { "disabled" };
         let artifacts_list = self.artifacts.join(" ");
         let init_path = shell_quote(self.init.unwrap_or("/sbin/init"));
-        let init_mode = if self.init.is_some() {
+        let init_mode = if systemd.is_some() {
+            "systemd"
+        } else if self.init.is_some() {
             "custom"
         } else {
             "busybox"
@@ -185,6 +210,8 @@ impl<'a> IsoImage<'a> {
         let rootfs_path = get_env_key(self.rootfs);
         let rsync_path = get_env_key(&rsync);
         let squashfs_tools_path = get_env_key(&squashfs_tools);
+        let systemd_path = systemd.as_deref().map_or_else(String::new, get_env_key);
+        let firmware_path = firmware.as_deref().map_or_else(String::new, get_env_key);
         let xorriso_path = get_env_key(&xorriso);
 
         let script = formatdoc! {"
@@ -199,6 +226,8 @@ impl<'a> IsoImage<'a> {
             ROOTFS=\"{rootfs_path}\"
             RSYNC=\"{rsync_path}\"
             SQUASHFS_TOOLS=\"{squashfs_tools_path}\"
+            SYSTEMD=\"{systemd_path}\"
+            FIRMWARE=\"{firmware_path}\"
             XORRISO=\"{xorriso_path}\"
             STORE_PREFIX=var/lib/vorpal/store/artifact/output/{namespace}
             ROOT=\"$PWD/rootfs\"
@@ -229,6 +258,13 @@ impl<'a> IsoImage<'a> {
             echo \"Copying Vorpal operating system files...\"
             \"$RSYNC/bin/rsync\" -aW \"$ROOTFS/\" \"$ROOT\"
             echo \"Copied Vorpal operating system files\"
+
+            if [ -n \"$SYSTEMD\" ]; then
+                \"$RSYNC/bin/rsync\" -aWK \"$SYSTEMD/\" \"$ROOT/\"
+            fi
+            if [ -n \"$FIRMWARE\" ]; then
+                \"$RSYNC/bin/rsync\" -aWK \"$FIRMWARE/\" \"$ROOT/\"
+            fi
 
             if [ -d \"$KERNEL/lib/modules\" ]; then
                 mkdir -p \"$ROOT/lib/modules\"
@@ -267,19 +303,85 @@ impl<'a> IsoImage<'a> {
             echo \"vorpal-iso: booted\" > /dev/console
             EOF
                 chmod +x \"$ROOT/etc/init.d/rcS\"
-                mkdir -p \"$ROOT/usr/local/sbin\"
-                cat > \"$ROOT/usr/local/sbin/vorpal-login\" <<'EOF'
+            fi
+            if [ \"$INIT_MODE\" = \"systemd\" ]; then
+                mkdir -p \"$ROOT/etc/systemd/network\" \
+                    \"$ROOT/etc/systemd/system/getty@.service.d\" \
+                    \"$ROOT/etc/systemd/system/serial-getty@.service.d\"
+                ln -sfn /usr/lib/systemd/systemd \"$ROOT/sbin/init\"
+                cat > \"$ROOT/etc/os-release\" <<'EOF'
+            NAME=\"Vorpal Linux\"
+            ID=vorpal
+            PRETTY_NAME=\"Vorpal Linux\"
+            EOF
+                printf 'vorpal\\n' > \"$ROOT/etc/hostname\"
+                : > \"$ROOT/etc/machine-id\"
+                cat > \"$ROOT/etc/systemd/network/20-ethernet.network\" <<'EOF'
+            [Match]
+            Type=ether
+            Kind=!*
+
+            [Network]
+            DHCP=yes
+            EOF
+                rm -f \"$ROOT/etc/resolv.conf\"
+                ln -s ../run/systemd/resolve/stub-resolv.conf \"$ROOT/etc/resolv.conf\"
+                test -x \"$ROOT/usr/sbin/agetty\"
+                cat > \"$ROOT/etc/systemd/system/getty@.service.d/autologin.conf\" <<'EOF'
+            [Service]
+            ExecStart=
+            ExecStart=-/usr/sbin/agetty -n -l /usr/local/sbin/vorpal-login --noclear %I $TERM
+            EOF
+                cat > \"$ROOT/etc/systemd/system/serial-getty@.service.d/autologin.conf\" <<'EOF'
+            [Service]
+            ExecStart=
+            ExecStart=-/usr/sbin/agetty -n -l /usr/local/sbin/vorpal-login --keep-baud 115200,57600,38400,9600 %I $TERM
+            EOF
+                cat > \"$ROOT/etc/systemd/system/vorpal-booted.service\" <<'EOF'
+            [Unit]
+            Description=Vorpal ISO boot marker
+            After=basic.target
+
+            [Service]
+            Type=oneshot
+            ExecStart=/bin/echo \"vorpal-iso: booted\"
+            StandardOutput=journal+console
+
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+                if ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
+                    \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" enable \
+                    systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
+                    vorpal-booted.service getty@tty1.service serial-getty@{serial}.service \
+                    || ! LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
+                    \"$SYSTEMD/usr/bin/systemctl\" --root=\"$ROOT\" set-default multi-user.target; then
+                    echo \"systemctl --root failed; enabling systemd units manually\" >&2
+                    wants=\"$ROOT/etc/systemd/system/multi-user.target.wants\"
+                    mkdir -p \"$wants\"
+                    for unit in systemd-networkd.service systemd-resolved.service systemd-timesyncd.service; do
+                        ln -sfn \"/usr/lib/systemd/system/$unit\" \"$wants/$unit\"
+                    done
+                    ln -sfn /etc/systemd/system/vorpal-booted.service \"$wants/vorpal-booted.service\"
+                    ln -sfn /usr/lib/systemd/system/getty@.service \"$wants/getty@tty1.service\"
+                    ln -sfn /usr/lib/systemd/system/serial-getty@.service \
+                        \"$wants/serial-getty@{serial}.service\"
+                    ln -sfn /usr/lib/systemd/system/multi-user.target \
+                        \"$ROOT/etc/systemd/system/default.target\"
+                fi
+            fi
+            mkdir -p \"$ROOT/usr/local/sbin\"
+            cat > \"$ROOT/usr/local/sbin/vorpal-login\" <<'EOF'
             #!/bin/bash
             export HOME=/root
             export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
             cd /root
             exec /bin/bash -l
             EOF
-                chmod +x \"$ROOT/usr/local/sbin/vorpal-login\"
-                cat >> \"$ROOT/etc/profile\" <<'EOF'
+            chmod +x \"$ROOT/usr/local/sbin/vorpal-login\"
+            cat >> \"$ROOT/etc/profile\" <<'EOF'
             export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
             EOF
-            fi
 
             \"$SQUASHFS_TOOLS/bin/mksquashfs\" \"$ROOT\" \"$ISO/vorpal/rootfs.squashfs\" \
                 -comp xz -noappend -all-root -no-xattrs
@@ -434,6 +536,8 @@ impl<'a> IsoImage<'a> {
             rsync_path = rsync_path,
             serial = serial,
             squashfs_tools_path = squashfs_tools_path,
+            systemd_path = systemd_path,
+            firmware_path = firmware_path,
             xorriso_path = xorriso_path,
         };
 
@@ -448,6 +552,8 @@ impl<'a> IsoImage<'a> {
             self.rootfs.to_string(),
         ];
         step_artifacts.extend(self.artifacts.iter().map(std::string::ToString::to_string));
+        step_artifacts.extend(systemd);
+        step_artifacts.extend(firmware);
         let step = step::shell(context, &step_artifacts, &[], script, &[]).await?;
 
         Artifact::new(self.name, vec![step], vec![Aarch64Linux, X8664Linux])
