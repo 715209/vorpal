@@ -1,6 +1,6 @@
 use crate::artifact::{
-    cpython::Cpython, gperf::Gperf, jinja2::Jinja2, kmod::Kmod, libcap::Libcap, meson::Meson,
-    ninja::Ninja, pkg_config::PkgConfig,
+    cpython::Cpython, gperf::Gperf, jinja2::Jinja2, kmod::Kmod, libcap::Libcap,
+    libxcrypt::Libxcrypt, meson::Meson, ninja::Ninja, pkg_config::PkgConfig,
 };
 use crate::{
     api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
@@ -17,6 +17,7 @@ pub struct Systemd<'a> {
     jinja2: Option<&'a str>,
     kmod: Option<&'a str>,
     libcap: Option<&'a str>,
+    libxcrypt: Option<&'a str>,
     meson: Option<&'a str>,
     ninja: Option<&'a str>,
     pkg_config: Option<&'a str>,
@@ -62,6 +63,13 @@ impl<'a> Systemd<'a> {
     #[must_use]
     pub fn with_libcap(mut self, digest: &'a str) -> Self {
         self.libcap = Some(digest);
+        self
+    }
+
+    /// Uses an existing `libxcrypt` artifact.
+    #[must_use]
+    pub fn with_libxcrypt(mut self, digest: &'a str) -> Self {
+        self.libxcrypt = Some(digest);
         self
     }
 
@@ -120,10 +128,15 @@ impl<'a> Systemd<'a> {
             Some(digest) => digest.to_string(),
             None => Libcap::new().build(context).await?,
         };
+        let libxcrypt = match self.libxcrypt {
+            Some(digest) => digest.to_string(),
+            None => Libxcrypt::new().build(context).await?,
+        };
         let kmod = match self.kmod {
             Some(digest) => digest.to_string(),
             None => {
                 Kmod::new()
+                    .with_cpython(&cpython)
                     .with_meson(&meson)
                     .with_ninja(&ninja)
                     .with_pkg_config(&pkg_config)
@@ -147,12 +160,18 @@ impl<'a> Systemd<'a> {
         let pkg_config_path = get_env_key(&pkg_config);
         let libcap_path = get_env_key(&libcap);
         let kmod_path = get_env_key(&kmod);
+        let libxcrypt_path = get_env_key(&libxcrypt);
         let jinja2_path = get_env_key(&jinja2);
         let cpython_path = get_env_key(&cpython);
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT\"
             export PATH=\"{meson_path}/bin:{ninja_path}/bin:{gperf_path}/bin:{pkg_config_path}/bin:{cpython_path}/bin:$PATH\"
-            export PKG_CONFIG_PATH=\"{libcap_path}/lib/pkgconfig:{kmod_path}/lib/pkgconfig:/usr/lib/pkgconfig\"
+            export PKG_CONFIG_PATH=\"{libcap_path}/lib/pkgconfig:{kmod_path}/lib/pkgconfig:{libxcrypt_path}/lib/pkgconfig:/usr/lib/pkgconfig\"
+            export CPPFLAGS=\"-I{libcap_path}/include -I{kmod_path}/include -I{libxcrypt_path}/include\"
+            export CFLAGS=\"$CPPFLAGS\"
+            export LDFLAGS=\"-L{libcap_path}/lib -L{kmod_path}/lib -L{libxcrypt_path}/lib\"
+            export LIBRARY_PATH=\"{libcap_path}/lib:{kmod_path}/lib:{libxcrypt_path}/lib\"
+            export LD_LIBRARY_PATH=\"{libcap_path}/lib:{kmod_path}/lib:{libxcrypt_path}/lib\"
             export PYTHONPATH=\"{jinja2_path}/lib/python/site-packages\"
             pushd ./source/{name}/{name}-{version}
             meson setup build \
@@ -214,6 +233,7 @@ impl<'a> Systemd<'a> {
                 fi
             done
             mkdir -p \"$VORPAL_OUTPUT/usr/lib\" \"$VORPAL_OUTPUT/usr/bin\" \"$VORPAL_OUTPUT/usr/sbin\"
+            cp -a \"{libxcrypt_path}\"/lib/libcrypt.so* \"$VORPAL_OUTPUT/usr/lib/\"
             cp -a \"{libcap_path}\"/lib/libcap.so* \"$VORPAL_OUTPUT/usr/lib/\"
             cp -a \"{kmod_path}\"/lib/libkmod.so* \"$VORPAL_OUTPUT/usr/lib/\"
             cp -a \"{kmod_path}/bin/kmod\" \"$VORPAL_OUTPUT/usr/bin/kmod\"
@@ -234,6 +254,7 @@ impl<'a> Systemd<'a> {
             pkg_config_path = pkg_config_path,
             libcap_path = libcap_path,
             kmod_path = kmod_path,
+            libxcrypt_path = libxcrypt_path,
             jinja2_path = jinja2_path,
             cpython_path = cpython_path,
         };
@@ -241,7 +262,7 @@ impl<'a> Systemd<'a> {
             step::shell(
                 context,
                 &[
-                    meson, ninja, gperf, pkg_config, libcap, kmod, jinja2, cpython,
+                    meson, ninja, gperf, pkg_config, libcap, kmod, jinja2, cpython, libxcrypt,
                 ],
                 &[],
                 script,

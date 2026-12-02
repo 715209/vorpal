@@ -753,6 +753,14 @@ digest = "e9d4afe75ff42ffce5e55c7267a45d2b6a2c3909d8d8e1ba09cdb99f28896b4d"
 platform = "aarch64-linux"
 
 [[sources]]
+name = "libxcrypt"
+path = "https://github.com/besser82/libxcrypt/releases/download/v4.4.38/libxcrypt-4.4.38.tar.xz"
+includes = []
+excludes = []
+digest = "e3aef0dc50333ef7dfc3bf2a850c0d20a8e20beda33aaa2b8d3586f35daada87"
+platform = "x86_64-linux"
+
+[[sources]]
 name = "linux"
 path = "https://sdk.vorpal.build/source/linux-6.16.1.tar.xz"
 includes = []
@@ -767,6 +775,14 @@ includes = []
 excludes = []
 digest = "40d7204e3d3f1112f0fb32d32cd18421db103a8564c7b277c2b83d54df5b2ff2"
 platform = "aarch64-linux"
+
+[[sources]]
+name = "linux-firmware"
+path = "https://mirrors.edge.kernel.org/pub/linux/kernel/firmware/linux-firmware-20251111.tar.xz"
+includes = []
+excludes = []
+digest = "6c342b1d059a8ea4461e18408d7fbeb16bd7d18f3cacbd1188d8e716ddc19e03"
+platform = "x86_64-linux"
 
 [[sources]]
 name = "m4"

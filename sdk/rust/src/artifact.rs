@@ -48,6 +48,8 @@ pub mod kmod;
 pub mod language;
 /// Artifact for Linux capabilities support.
 pub mod libcap;
+/// Artifact for the `libxcrypt` password hashing library.
+pub mod libxcrypt;
 /// Artifact for the Debian Linux base image.
 pub mod linux_debian;
 /// Artifact for the Linux firmware tree.

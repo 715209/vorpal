@@ -196,6 +196,7 @@ init mode.
 | `Jinja2` | Pure-Python template engine used by systemd | ✅ | — | — | — |
 | `Kmod` | Linux kernel module utilities used by systemd and the kernel | ✅ | — | — | — |
 | `Libcap` | Linux capabilities library used by systemd | ✅ | — | — | — |
+| `Libxcrypt` | Password hashing library used by systemd | ✅ | — | — | — |
 | `LinuxFirmware` | Selectable Linux firmware overlay | ✅ | — | — | — |
 | `LinuxKernel` | Linux kernel with ISO, overlay, and device support | ✅ | — | — | — |
 | `Meson` | Meson build system used by systemd and kmod | ✅ | — | — | — |

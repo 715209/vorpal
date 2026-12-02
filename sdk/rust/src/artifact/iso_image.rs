@@ -370,6 +370,23 @@ impl<'a> IsoImage<'a> {
                         \"$ROOT/etc/systemd/system/default.target\"
                 fi
             fi
+            CA_BUNDLE=\"$ROOT/etc/ssl/certs/ca-certificates.crt\"
+            if [ -f \"$CA_BUNDLE\" ]; then
+                ln -sfn certs/ca-certificates.crt \"$ROOT/etc/ssl/cert.pem\"
+                awk -v dir=\"$ROOT/etc/ssl/certs\" '
+                    /BEGIN CERTIFICATE/ {{ n++; file = sprintf(\"%s/vorpal-ca-%04d.pem\", dir, n) }}
+                    file {{ print > file }}
+                    /END CERTIFICATE/ {{ close(file); file = \"\" }}
+                ' \"$CA_BUNDLE\"
+                for cert in \"$ROOT\"/etc/ssl/certs/vorpal-ca-*.pem; do
+                    hash=$(openssl x509 -hash -noout -in \"$cert\")
+                    index=0
+                    while [ -e \"$ROOT/etc/ssl/certs/$hash.$index\" ]; do
+                        index=$((index + 1))
+                    done
+                    ln -s \"$(basename \"$cert\")\" \"$ROOT/etc/ssl/certs/$hash.$index\"
+                done
+            fi
             mkdir -p \"$ROOT/usr/local/sbin\"
             cat > \"$ROOT/usr/local/sbin/vorpal-login\" <<'EOF'
             #!/bin/bash

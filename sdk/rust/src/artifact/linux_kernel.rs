@@ -160,9 +160,9 @@ impl<'a> LinuxKernel<'a> {
                 HOSTCFLAGS=\"-I{elfutils_path}/include\" \
                 HOSTLDFLAGS=\"-L{elfutils_path}/lib -Wl,-rpath,{elfutils_path}/lib\" \
                 -j$(nproc)
-            DEPMOD=\"{kmod_path}/sbin/depmod\" \
-                LD_LIBRARY_PATH=\"{kmod_path}/lib\" \
+            LD_LIBRARY_PATH=\"{kmod_path}/lib\" \
                 make ARCH={arch} modules_install \
+                DEPMOD=\"{kmod_path}/sbin/depmod\" \
                 INSTALL_MOD_PATH=\"$VORPAL_OUTPUT\" \
                 INSTALL_MOD_STRIP=1
 
