@@ -1,6 +1,6 @@
 use crate::{
     api::artifact::ArtifactSystem::X8664Linux,
-    artifact::{get_env_key, kmod::Kmod, step, Artifact, ArtifactSource},
+    artifact::{elfutils::Elfutils, get_env_key, kmod::Kmod, step, Artifact, ArtifactSource},
     context::ConfigContext,
 };
 use anyhow::Result;
@@ -36,6 +36,7 @@ impl<'a> NvidiaDriver<'a> {
             Some(digest) => digest.to_string(),
             None => Kmod::new().build(context).await?,
         };
+        let elfutils = Elfutils::new().build(context).await?;
         let name = "nvidia-driver";
         let version = "580.178.04";
         let source_path = format!(
@@ -44,9 +45,18 @@ impl<'a> NvidiaDriver<'a> {
         let source = ArtifactSource::new(name, &source_path).build();
         let kernel_path = get_env_key(self.kernel);
         let kmod_path = get_env_key(&kmod);
-        let script = render_script(version, &kernel_path, &kmod_path);
-        let steps =
-            vec![step::shell(context, &[self.kernel.to_string(), kmod], &[], script, &[]).await?];
+        let elfutils_path = get_env_key(&elfutils);
+        let script = render_script(version, &kernel_path, &kmod_path, &elfutils_path);
+        let steps = vec![
+            step::shell(
+                context,
+                &[self.kernel.to_string(), kmod, elfutils],
+                &[],
+                script,
+                &[],
+            )
+            .await?,
+        ];
 
         Artifact::new(name, steps, vec![X8664Linux])
             .with_aliases(vec![format!("{name}:{version}")])
@@ -56,8 +66,9 @@ impl<'a> NvidiaDriver<'a> {
     }
 }
 
-fn render_script(version: &str, kernel_path: &str, kmod_path: &str) -> String {
+fn render_script(version: &str, kernel_path: &str, kmod_path: &str, elfutils_path: &str) -> String {
     formatdoc! {"
+        export LD_LIBRARY_PATH=\"{elfutils_path}/lib:{kmod_path}/lib${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}\"
         mkdir -p \"$VORPAL_OUTPUT\"
         sh ./source/nvidia-driver/NVIDIA-Linux-x86_64-{version}.run --extract-only --target nvidia
         test -d nvidia/kernel
@@ -179,6 +190,7 @@ fn render_script(version: &str, kernel_path: &str, kmod_path: &str) -> String {
         version = version,
         kernel_path = kernel_path,
         kmod_path = kmod_path,
+        elfutils_path = elfutils_path,
     }
 }
 
@@ -193,7 +205,7 @@ mod tests {
 
     #[test]
     fn generated_script_parses_with_sh() -> Result<(), Box<dyn Error>> {
-        let script = render_script("580.178.04", "/kernel", "/kmod");
+        let script = render_script("580.178.04", "/kernel", "/kmod", "/elfutils");
         let mut child = Command::new("sh").arg("-n").stdin(Stdio::piped()).spawn()?;
         let mut stdin = child
             .stdin

@@ -354,8 +354,8 @@ impl<'a> IsoImage<'a> {
             for modules_path in \"$ROOT/lib/modules/\"*; do
                 [ -d \"$modules_path\" ] || continue
                 release=$(basename \"$modules_path\")
-                \"$KMOD/sbin/depmod\" -b \"$ROOT\" \"$release\"
-                if ! depmod_output=$(\"$KMOD/sbin/depmod\" -e -F \"$KERNEL/boot/System.map\" -b \"$ROOT\" \"$release\" 2>&1); then
+                LD_LIBRARY_PATH=\"$KMOD/lib\" \"$KMOD/sbin/depmod\" -b \"$ROOT\" \"$release\"
+                if ! depmod_output=$(LD_LIBRARY_PATH=\"$KMOD/lib\" \"$KMOD/sbin/depmod\" -e -F \"$KERNEL/boot/System.map\" -b \"$ROOT\" \"$release\" 2>&1); then
                     printf '%s\\n' \"$depmod_output\" >&2
                     echo \"depmod symbol validation failed for $release\" >&2
                     exit 1
