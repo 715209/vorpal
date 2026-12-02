@@ -59,7 +59,7 @@ impl<'a> NvidiaDriver<'a> {
 fn render_script(version: &str, kernel_path: &str, kmod_path: &str) -> String {
     formatdoc! {"
         mkdir -p \"$VORPAL_OUTPUT\"
-        sh ./NVIDIA-Linux-x86_64-{version}.run --extract-only --target nvidia
+        sh ./source/nvidia-driver/NVIDIA-Linux-x86_64-{version}.run --extract-only --target nvidia
         test -d nvidia/kernel
 
         KREL=$(cat \"{kernel_path}/build/include/config/kernel.release\")
