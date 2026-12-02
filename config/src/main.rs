@@ -2,7 +2,8 @@
 //! requested artifact by name and hands it to the SDK context.
 
 use crate::artifact::{
-    vorpal::Vorpal, vorpal_container_image::VorpalContainerImage, vorpal_iso_image::VorpalIsoImage,
+    vorpal::Vorpal, vorpal_container_image::VorpalContainerImage,
+    vorpal_iso_desktop::VorpalIsoDesktop, vorpal_iso_image::VorpalIsoImage,
     vorpal_job::VorpalJob, vorpal_process::VorpalProcess, vorpal_release::VorpalRelease,
     vorpal_secret_job::VorpalSecretJob, vorpal_shell::VorpalShell, vorpal_user::VorpalUser,
     vorpal_website::VorpalWebsite,
@@ -19,6 +20,7 @@ async fn main() -> Result<()> {
     match context.get_artifact_name() {
         "vorpal" => Vorpal::new().build(&mut context).await?,
         "vorpal-container-image" => VorpalContainerImage::new().build(&mut context).await?,
+        "vorpal-iso-desktop" => VorpalIsoDesktop::new().build(&mut context).await?,
         "vorpal-iso-image" => VorpalIsoImage::new().build(&mut context).await?,
         "vorpal-job" => VorpalJob::new().build(&mut context).await?,
         "vorpal-process" => VorpalProcess::new().build(&mut context).await?,

@@ -383,7 +383,10 @@ impl<'a> IsoImage<'a> {
                 if ! grep -q '^vorpal:' \"$ROOT/etc/group\"; then
                     printf 'vorpal:x:1000:\\n' >> \"$ROOT/etc/group\"
                 fi
-                for group in video audio input; do
+                if ! grep -q '^render:' \"$ROOT/etc/group\"; then
+                    printf 'render:x:105:\\n' >> \"$ROOT/etc/group\"
+                fi
+                for group in video audio input render; do
                     if grep -q \"^$group:\" \"$ROOT/etc/group\"; then
                         awk -F: -v group=\"$group\" '
                             BEGIN {{ OFS = \":\" }}
@@ -566,6 +569,18 @@ impl<'a> IsoImage<'a> {
                     ln -sfn /usr/lib/systemd/system/multi-user.target \
                         \"$ROOT/etc/systemd/system/default.target\"
                 fi
+                if [ -x \"$SYSTEMD/usr/bin/systemd-hwdb\" ]; then
+                    LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
+                        \"$SYSTEMD/usr/bin/systemd-hwdb\" --root=\"$ROOT\" update || true
+                fi
+            fi
+            if [ -d \"$ROOT/etc/ld.so.conf.d\" ]; then
+                if [ ! -f \"$ROOT/etc/ld.so.conf\" ] || ! grep -q 'ld.so.conf.d' \"$ROOT/etc/ld.so.conf\"; then
+                    printf 'include /etc/ld.so.conf.d/*.conf\\n' >> \"$ROOT/etc/ld.so.conf\"
+                fi
+            fi
+            if command -v ldconfig >/dev/null 2>&1; then
+                ldconfig -r \"$ROOT\" || true
             fi
             CA_BUNDLE=\"$ROOT/etc/ssl/certs/ca-certificates.crt\"
             if [ -f \"$CA_BUNDLE\" ]; then
@@ -596,6 +611,12 @@ impl<'a> IsoImage<'a> {
             cat >> \"$ROOT/etc/profile\" <<'EOF'
             export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
             EOF
+            if [ -d \"$ROOT/usr/lib/opengl-driver\" ]; then
+                cat >> \"$ROOT/etc/profile\" <<'EOF'
+            export LIBGL_DRIVERS_PATH=/run/opengl-driver/lib/dri
+            export GBM_BACKENDS_PATH=/run/opengl-driver/lib/gbm
+            EOF
+            fi
 
             mkdir -p \"$INITRAMFS/bin\" \"$INITRAMFS/dev\" \"$INITRAMFS/proc\" \
                 \"$INITRAMFS/sys\" \"$INITRAMFS/mnt/iso\" \"$INITRAMFS/mnt/squash\" \

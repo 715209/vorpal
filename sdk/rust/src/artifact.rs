@@ -16,6 +16,8 @@ pub mod bzip2;
 pub mod cargo;
 /// Artifact for the `cargo clippy` lint tool.
 pub mod clippy;
+/// Artifact for the `CMake` build system.
+pub mod cmake;
 /// Artifact for the `CPython` interpreter.
 pub mod cpython;
 /// Artifact for the `crane` OCI image tool.
@@ -58,6 +60,10 @@ pub mod kmod;
 pub mod language;
 /// Artifact for Linux capabilities support.
 pub mod libcap;
+/// Artifact for `libdrm` (Direct Rendering Manager userspace library).
+pub mod libdrm;
+/// Artifact for the `libffi` foreign function interface library.
+pub mod libffi;
 /// Artifact for the `libxcrypt` password hashing library.
 pub mod libxcrypt;
 /// Artifact for the Debian Linux base image.
@@ -72,6 +78,12 @@ pub mod linux_pam;
 pub mod linux_vorpal;
 /// Artifact for the slimmed-down `linux-vorpal` sandbox root filesystem.
 pub mod linux_vorpal_slim;
+/// Artifact for a minimal LLVM runtime (`libLLVM` + `llvm-config`).
+pub mod llvm;
+/// Artifact for the pure-Python `Mako`, `MarkupSafe`, and `PyYAML` packages.
+pub mod mako;
+/// Artifact for Mesa GPU drivers (`virgl` + `llvmpipe`).
+pub mod mesa;
 /// Artifact for the Meson build system.
 pub mod meson;
 /// Artifact for GNU mtools.
@@ -120,6 +132,10 @@ pub mod systemd;
 pub mod util_linux_login;
 /// Artifact for the `uv` Python package manager.
 pub mod uv;
+/// Artifact for Wayland core libraries.
+pub mod wayland;
+/// Artifact for `wayland-protocols`.
+pub mod wayland_protocols;
 /// Artifact for GNU xorriso.
 pub mod xorriso;
 
