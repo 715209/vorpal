@@ -435,7 +435,7 @@ cat > "$TARGET/boot/EFI/vorpal/grub.cfg" <<EOF
 set timeout=3
 set default=0
 menuentry "Vorpal Linux" {
-    linux /vorpal/vmlinuz root=UUID=$ROOT_UUID rootfstype=$ROOT_FSTYPE rw console=tty0 console={serial},115200
+    linux /vorpal/vmlinuz root=UUID=$ROOT_UUID rootfstype=$ROOT_FSTYPE rw quiet console=tty0 console={serial},115200
     initrd /vorpal/initrd.img
 }
 EOF

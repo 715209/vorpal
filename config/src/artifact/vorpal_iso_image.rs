@@ -33,6 +33,7 @@ impl VorpalIsoImage {
         let rust_toolchain = RustToolchain::new().build(context).await?;
         let protoc = Protoc::new().build(context).await?;
         let vorpal = Vorpal::new().build(context).await?;
+        let git = vorpal_sdk::artifact::git::Git::new().build(context).await?;
         let cpython = Cpython::new().build(context).await?;
         let meson = Meson::new().with_cpython(&cpython).build(context).await?;
         let ninja = Ninja::new().build(context).await?;
@@ -103,7 +104,7 @@ impl VorpalIsoImage {
 
         IsoImage::new(name, &linux_vorpal_slim)
             .with_aliases(vec![&format!("{name}:latest")])
-            .with_artifacts(vec![&vorpal])
+            .with_artifacts(vec![&vorpal, &git])
             .with_systemd(&systemd)
             .with_firmware(&firmware)
             .with_store_artifacts(vec![&linux_vorpal, &rust_toolchain, &protoc])

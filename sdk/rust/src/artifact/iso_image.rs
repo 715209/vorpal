@@ -569,9 +569,18 @@ impl<'a> IsoImage<'a> {
                     ln -sfn /usr/lib/systemd/system/multi-user.target \
                         \"$ROOT/etc/systemd/system/default.target\"
                 fi
-                if [ -x \"$SYSTEMD/usr/bin/systemd-hwdb\" ]; then
-                    LD_LIBRARY_PATH=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\" \
-                        \"$SYSTEMD/usr/bin/systemd-hwdb\" --root=\"$ROOT\" update || true
+                hwdb_library_path=\"$SYSTEMD/usr/lib/systemd:$SYSTEMD/usr/lib\"
+                for overlay in $OVERLAYS; do
+                    hwdb_library_path=\"$hwdb_library_path:$overlay/usr/lib:$overlay/lib\"
+                done
+                if ! LD_LIBRARY_PATH=\"$hwdb_library_path\" \
+                    \"$SYSTEMD/usr/bin/systemd-hwdb\" --root=\"$ROOT\" update; then
+                    echo \"systemd-hwdb update failed\" >&2
+                    exit 1
+                fi
+                if [ ! -f \"$ROOT/etc/udev/hwdb.bin\" ] && [ ! -f \"$ROOT/usr/lib/udev/hwdb.bin\" ]; then
+                    echo \"systemd-hwdb did not create $ROOT/etc/udev/hwdb.bin or $ROOT/usr/lib/udev/hwdb.bin\" >&2
+                    exit 1
                 fi
             fi
             if [ -d \"$ROOT/etc/ld.so.conf.d\" ]; then
@@ -644,10 +653,12 @@ impl<'a> IsoImage<'a> {
             INIT_PATH={init_path}
             ROOT_SPEC=
             ROOTFSTYPE=ext4
+            RW_SIZE=75%
             for cmdline_arg in $(cat /proc/cmdline); do
                 case \"$cmdline_arg\" in
                     root=*) ROOT_SPEC=${{cmdline_arg#root=}} ;;
                     rootfstype=*) ROOTFSTYPE=${{cmdline_arg#rootfstype=}} ;;
+                    vorpal.rw_size=*) RW_SIZE=${{cmdline_arg#vorpal.rw_size=}} ;;
                 esac
             done
             if [ -n \"$ROOT_SPEC\" ]; then
@@ -691,7 +702,7 @@ impl<'a> IsoImage<'a> {
 
             mount -t squashfs -o loop,ro /mnt/iso/vorpal/rootfs.squashfs /mnt/squash \
                 || rescue \"could not mount the SquashFS root\"
-            mount -t tmpfs tmpfs /mnt/rw || rescue \"could not mount the writable overlay\"
+            mount -t tmpfs -o \"size=$RW_SIZE\" tmpfs /mnt/rw || rescue \"could not mount the writable overlay\"
             mkdir -p /mnt/rw/upper /mnt/rw/work
             mount -t overlay overlay -o lowerdir=/mnt/squash,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work /mnt/root \
                 || rescue \"could not mount the overlay root\"
@@ -712,7 +723,7 @@ impl<'a> IsoImage<'a> {
             set timeout=3
             set default=0
             menuentry \"Vorpal Linux\" {{
-                linux /boot/vmlinuz console=tty0 console={serial},115200
+                linux /boot/vmlinuz quiet console=tty0 console={serial},115200
                 initrd /boot/initrd.img
             }}
             EOF
