@@ -29,8 +29,8 @@ struct MesaBuildPaths<'a> {
     wayland_protocols: &'a str,
 }
 
-/// Artifact for Mesa GPU drivers (`virgl` + `llvmpipe`, EGL/GLES2/GBM, Wayland) packaged as an
-/// FHS overlay under `/usr/lib/opengl-driver` with `/run/opengl-driver` integration.
+/// Artifact for Mesa GPU drivers (`virgl`, `llvmpipe`, and `radeonsi`, EGL/GLES2/GBM, Wayland)
+/// packaged as an FHS overlay under `/usr/lib/opengl-driver` with `/run/opengl-driver` integration.
 #[derive(Default)]
 pub struct Mesa<'a> {
     cpython: Option<&'a str>,
@@ -371,7 +371,7 @@ fn render_script(paths: &MesaBuildPaths<'_>, name: &str, version: &str) -> Strin
             --libdir=lib \
             --buildtype=release \
             -Dplatforms=wayland \
-            -Dgallium-drivers=virgl,llvmpipe \
+            -Dgallium-drivers=virgl,llvmpipe,radeonsi \
             -Dvulkan-drivers= \
             -Dglx=disabled \
             -Degl=enabled \

@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{bail, Result};
 use indoc::formatdoc;
 
-/// Artifact for a minimal LLVM runtime (`libLLVM` + `llvm-config`) used by Mesa `llvmpipe`.
+/// Artifact for a minimal LLVM runtime used by Mesa `llvmpipe` and `radeonsi`.
 #[derive(Default)]
 pub struct Llvm<'a> {
     cmake: Option<&'a str>,
@@ -63,8 +63,8 @@ impl<'a> Llvm<'a> {
         };
 
         let llvm_target = match context.get_system() {
-            Aarch64Linux => "AArch64",
-            X8664Linux => "X86",
+            Aarch64Linux => "AArch64;AMDGPU",
+            X8664Linux => "X86;AMDGPU",
             _ => bail!("unsupported system for llvm artifact"),
         };
 

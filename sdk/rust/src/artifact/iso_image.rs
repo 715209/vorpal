@@ -246,6 +246,23 @@ impl<'a> IsoImage<'a> {
             Aarch64Linux => ("ttyAMA0", "arm64-efi", "BOOTAA64.EFI", false),
             _ => bail!("unsupported system for iso-image artifact"),
         };
+        let early_microcode_script = match context.get_system() {
+            X8664Linux => formatdoc! {"
+                EARLY_UCODE_TREE=\"$PWD/early-microcode\"
+                EARLY_UCODE_CPIO=\"$PWD/early-microcode.cpio\"
+                mkdir -p \"$EARLY_UCODE_TREE/kernel/x86/microcode\"
+                cat \"$FIRMWARE/usr/lib/firmware/amd-ucode\"/microcode_amd*.bin \
+                    > \"$EARLY_UCODE_TREE/kernel/x86/microcode/AuthenticAMD.bin\"
+                pushd \"$EARLY_UCODE_TREE\"
+                find . | \"$BUSYBOX/bin/busybox\" cpio -o -H newc > \"$EARLY_UCODE_CPIO\"
+                popd
+                cat \"$EARLY_UCODE_CPIO\" \"$ISO/boot/initrd.img\" \
+                    > \"$ISO/boot/initrd.img.with-microcode\"
+                mv \"$ISO/boot/initrd.img.with-microcode\" \"$ISO/boot/initrd.img\"
+            "},
+            Aarch64Linux => String::new(),
+            _ => bail!("unsupported system for iso-image artifact"),
+        };
         let bios_mode = if bios { "enabled" } else { "disabled" };
         let artifacts_list = self.artifacts.join(" ");
         let store_artifacts_list = store_artifacts
@@ -487,10 +504,11 @@ impl<'a> IsoImage<'a> {
                 cat > \"$ROOT/etc/systemd/system/getty@.service.d/autologin.conf\" <<'EOF'
             [Service]
             ExecStart=
-            ExecStart=-/usr/sbin/agetty -n -l /usr/local/sbin/vorpal-login --noclear %I $TERM
+            ExecStart=-/usr/sbin/agetty --autologin vorpal --noclear %I $TERM
             EOF
                 cat > \"$ROOT/etc/systemd/system/serial-getty@.service.d/autologin.conf\" <<'EOF'
             [Service]
+            ExecCondition=/bin/sh -c 'exec stty -F /dev/%I >/dev/null 2>&1'
             ExecStart=
             ExecStart=-/usr/sbin/agetty -n -l /usr/local/sbin/vorpal-login --keep-baud 115200,57600,38400,9600 %I $TERM
             EOF
@@ -649,6 +667,12 @@ impl<'a> IsoImage<'a> {
             chmod +x \"$ROOT/usr/local/sbin/vorpal-login\"
             cat >> \"$ROOT/etc/profile\" <<'EOF'
             export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+            if [ -n \"${{HOME:-}}\" ]; then
+                case \":$PATH:\" in
+                    *\":$HOME/.local/bin:\"*) ;;
+                    *) export PATH=\"$HOME/.local/bin:$PATH\" ;;
+                esac
+            fi
             EOF
             if [ -d \"$ROOT/usr/lib/opengl-driver\" ]; then
                 cat >> \"$ROOT/etc/profile\" <<'EOF'
@@ -747,6 +771,7 @@ impl<'a> IsoImage<'a> {
             pushd \"$INITRAMFS\"
             find . | \"$BUSYBOX/bin/busybox\" cpio -o -H newc | gzip -9 > \"$ISO/boot/initrd.img\"
             popd
+            {early_microcode_script}
 
             cp \"$KERNEL/boot/vmlinuz\" \"$ISO/boot/vmlinuz\"
             cat > \"$ISO/boot/grub/grub.cfg\" <<'EOF'

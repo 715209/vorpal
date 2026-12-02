@@ -93,7 +93,7 @@ impl<'a> Libdrm<'a> {
                 -Dudev=false \
                 -Dintel=disabled \
                 -Dradeon=disabled \
-                -Damdgpu=disabled \
+                -Damdgpu=enabled \
                 -Dnouveau=disabled \
                 -Dvmwgfx=disabled \
                 -Dfreedreno=disabled \

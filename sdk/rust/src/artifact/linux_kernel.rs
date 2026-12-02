@@ -104,8 +104,12 @@ impl<'a> LinuxKernel<'a> {
             _ => anyhow::bail!("unsupported system for linux-kernel artifact"),
         };
 
-        let (builtin_config_commands, module_config_commands, override_commands) =
-            kernel_config_commands(serial_config, serial_console, &self.config)?;
+        let (
+            builtin_config_commands,
+            module_config_commands,
+            override_commands,
+            override_check_commands,
+        ) = kernel_config_commands(serial_config, serial_console, &self.config)?;
 
         let name = "linux-kernel";
         let version = "6.16.1";
@@ -150,6 +154,7 @@ impl<'a> LinuxKernel<'a> {
                     config_errors=\"$config_errors CONFIG_$option=m\"
                 fi
             done
+            {override_check_commands}
             if [ -n \"$config_errors\" ]; then
                 echo \"kernel options did not resolve as requested:$config_errors\" >&2
                 exit 1
@@ -207,7 +212,7 @@ fn kernel_config_commands(
     serial_config: &str,
     serial_console: &str,
     overrides: &[&str],
-) -> Result<(String, String, String)> {
+) -> Result<(String, String, String, String)> {
     let config_options = [
         "BLK_DEV_INITRD",
         "RD_GZIP",
@@ -298,15 +303,57 @@ fn kernel_config_commands(
         .map(|line| config_command(line))
         .collect::<Result<Vec<_>>>()?
         .join("\n");
+    let override_check_commands = overrides
+        .iter()
+        .map(|line| config_check_command(line))
+        .collect::<Result<Vec<_>>>()?
+        .join("\n");
 
     Ok((
         builtin_config_commands,
         module_config_commands,
         override_commands,
+        override_check_commands,
     ))
 }
 
 fn config_command(config: &str) -> Result<String> {
+    let (key, value) = config_parts(config)?;
+
+    match value {
+        "y" => Ok(format!("scripts/config --enable {key}")),
+        "m" => Ok(format!("scripts/config --module {key}")),
+        "n" => Ok(format!("scripts/config --disable {key}")),
+        quoted if quoted.len() >= 2 && quoted.starts_with('"') && quoted.ends_with('"') => {
+            Ok(format!(
+                "scripts/config --set-str {key} {}",
+                shell_quote(&quoted[1..quoted.len() - 1])
+            ))
+        }
+        _ => bail!("invalid kernel config value in override: {config:?}"),
+    }
+}
+
+fn config_check_command(config: &str) -> Result<String> {
+    let (key, value) = config_parts(config)?;
+    if value == "n" {
+        return Ok(format!(
+            "if grep -q '^{key}=' .config; then config_errors=\"$config_errors {key}\"; fi"
+        ));
+    }
+
+    let expected = if value == "y" || value == "m" {
+        format!("{key}={value}")
+    } else {
+        config.to_string()
+    };
+    Ok(format!(
+        "if ! grep -Fqx -- {} .config; then config_errors=\"$config_errors {key}\"; fi",
+        shell_quote(&expected)
+    ))
+}
+
+fn config_parts(config: &str) -> Result<(&str, &str)> {
     let Some((key, value)) = config.split_once('=') else {
         bail!("invalid kernel config override: {config:?}");
     };
@@ -320,18 +367,64 @@ fn config_command(config: &str) -> Result<String> {
     {
         bail!("invalid kernel config symbol: {key:?}");
     }
-
-    match value {
-        "y" => Ok(format!("scripts/config --enable {key}")),
-        "m" => Ok(format!("scripts/config --module {key}")),
-        "n" => Ok(format!("scripts/config --disable {key}")),
-        quoted if quoted.len() >= 2 && quoted.starts_with('"') && quoted.ends_with('"') => {
-            let value = quoted[1..quoted.len() - 1].replace('\'', "'\\''");
-            if value.contains('\n') || value.contains('\r') {
-                bail!("kernel config string cannot contain a newline: {config:?}");
-            }
-            Ok(format!("scripts/config --set-str {key} '{value}'"))
+    if value.starts_with('"') && value.ends_with('"') {
+        if value.len() < 2 {
+            bail!("invalid kernel config value in override: {config:?}");
         }
-        _ => bail!("invalid kernel config value in override: {config:?}"),
+        let string_value = &value[1..value.len() - 1];
+        if string_value.contains('\n') || string_value.contains('\r') {
+            bail!("kernel config string cannot contain a newline: {config:?}");
+        }
+        return Ok((key, value));
+    }
+    if !matches!(value, "y" | "m" | "n") {
+        bail!("invalid kernel config value in override: {config:?}");
+    }
+
+    Ok((key, value))
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{config_check_command, config_command};
+    use std::error::Error;
+
+    #[test]
+    fn config_check_requires_exact_y_and_m_lines() -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            config_check_command("CONFIG_FOO=y")?,
+            "if ! grep -Fqx -- 'CONFIG_FOO=y' .config; then config_errors=\"$config_errors CONFIG_FOO\"; fi"
+        );
+        assert_eq!(
+            config_check_command("CONFIG_BAR=m")?,
+            "if ! grep -Fqx -- 'CONFIG_BAR=m' .config; then config_errors=\"$config_errors CONFIG_BAR\"; fi"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn config_check_accepts_disabled_or_absent_n_values() -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            config_check_command("CONFIG_FOO=n")?,
+            "if grep -q '^CONFIG_FOO=' .config; then config_errors=\"$config_errors CONFIG_FOO\"; fi"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn config_check_matches_quoted_strings_literally() -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            config_check_command("CONFIG_FOO=\"value.*'quoted\"")?,
+            "if ! grep -Fqx -- 'CONFIG_FOO=\"value.*'\\''quoted\"' .config; then config_errors=\"$config_errors CONFIG_FOO\"; fi"
+        );
+        assert_eq!(
+            config_command("CONFIG_FOO=\"value.*'quoted\"")?,
+            "scripts/config --set-str CONFIG_FOO 'value.*'\\''quoted'"
+        );
+        Ok(())
     }
 }
