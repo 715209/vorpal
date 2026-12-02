@@ -175,8 +175,10 @@ fn render_script(version: &str, kernel_path: &str, kmod_path: &str, elfutils_pat
         EOF
         cat > \"$VORPAL_OUTPUT/usr/lib/udev/rules.d/60-nvidia.rules\" <<'EOF'
         ACTION==\"add|bind\", ATTR{{vendor}}==\"0x10de\", ATTR{{class}}==\"0x03[0-9]*\", \\
-            DRIVER==\"nvidia\", TEST!=\"/dev/nvidia-uvm\", \\
-            RUN+=\"/usr/bin/nvidia-modprobe\", \\
+            DRIVER==\"nvidia\", \\
+            RUN+=\"/usr/bin/nvidia-modprobe -c255\", \\
+            RUN+=\"/usr/bin/nvidia-modprobe -c0\", \\
+            RUN+=\"/usr/bin/nvidia-modprobe -m\", \\
             RUN+=\"/usr/bin/nvidia-modprobe -c0 -u\"
         EOF",
         version = version,
