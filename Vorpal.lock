@@ -769,6 +769,14 @@ digest = "592c0855d38c1f3eb67b1169902d2eb4acffb945c882877e3fb073628a576db9"
 platform = "x86_64-linux"
 
 [[sources]]
+name = "libglvnd"
+path = "https://gitlab.freedesktop.org/glvnd/libglvnd/-/archive/v1.7.0/libglvnd-v1.7.0.tar.gz"
+includes = []
+excludes = []
+digest = "d52fa8b1ed0022e5322f51f907ed3d0ae8bb606fac37018c49a6b07ef8ef07de"
+platform = "x86_64-linux"
+
+[[sources]]
 name = "libidn2"
 path = "https://sdk.vorpal.build/source/libidn2-2.3.8.tar.gz"
 includes = []
@@ -1039,6 +1047,14 @@ includes = []
 excludes = []
 digest = "f288eb13af5e4c4d55ff5ed9d78546f0a8b3fb109668bcda47872ce3b4f065a0"
 platform = "x86_64-darwin"
+
+[[sources]]
+name = "nvidia-driver"
+path = "https://download.nvidia.com/XFree86/Linux-x86_64/580.178.04/NVIDIA-Linux-x86_64-580.178.04.run"
+includes = []
+excludes = []
+digest = "0c3f334f168457088db568ddcac336902a5ce0066cf48a7ab0904f6ad8f49d71"
+platform = "x86_64-linux"
 
 [[sources]]
 name = "openssl"
