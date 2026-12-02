@@ -4,12 +4,15 @@ set -euo pipefail
 INSTALL_USER=vorpal
 INSTALL_HOSTNAME=vorpal
 SWAP_SIZE=8G
+SWAP_SIZE_SET=0
 PASSWORD_FILE=
 ASSUME_YES=0
+ROOT_MODE_REQUESTED=0
+ROOT_DIR=
 
 usage() {
     cat <<'EOF'
-Usage: vorpal-install [--user NAME] [--hostname NAME] [--swap SIZE] [--password-file FILE] [--yes] DISK
+Usage: vorpal-install [--user NAME] [--hostname NAME] [--password-file FILE] [--yes] (--root DIR | [--swap SIZE] DISK)
 EOF
 }
 
@@ -30,9 +33,17 @@ while (($#)); do
             INSTALL_HOSTNAME=$2
             shift 2
             ;;
+        --root)
+            (($# >= 2)) || fail "--root requires a value"
+            [[ $ROOT_MODE_REQUESTED -eq 0 ]] || fail "--root may only be specified once"
+            ROOT_MODE_REQUESTED=1
+            ROOT_DIR=$2
+            shift 2
+            ;;
         --swap)
             (($# >= 2)) || fail "--swap requires a value"
             SWAP_SIZE=$2
+            SWAP_SIZE_SET=1
             shift 2
             ;;
         --password-file)
@@ -61,41 +72,103 @@ while (($#)); do
     esac
 done
 
-[[ $# -eq 1 ]] || {
-    usage >&2
-    exit 2
-}
-DISK=$1
+if [[ $ROOT_MODE_REQUESTED -eq 1 ]]; then
+    [[ $# -eq 0 ]] || fail "--root cannot be combined with a disk argument"
+    [[ $SWAP_SIZE_SET -eq 0 ]] || fail "--swap is only valid with DISK"
+    INSTALL_MODE=root
+    TARGET=$ROOT_DIR
+else
+    [[ $# -eq 1 ]] || {
+        usage >&2
+        exit 2
+    }
+    INSTALL_MODE=disk
+    DISK=$1
+    TARGET=/mnt/vorpal-target
+fi
+while [[ $INSTALL_MODE == root && $ROOT_DIR == */ && $ROOT_DIR != / ]]; do
+    ROOT_DIR=${ROOT_DIR%/}
+    TARGET=$ROOT_DIR
+done
 
 [[ $EUID -eq 0 ]] || fail "must be run as root"
 [[ -d /sys/firmware/efi ]] || fail "boot the live system in UEFI mode before installing"
 [[ $INSTALL_USER =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "invalid username: $INSTALL_USER"
 [[ $INSTALL_HOSTNAME =~ ^[a-zA-Z0-9-]+$ ]] || fail "invalid hostname: $INSTALL_HOSTNAME"
-[[ -b $DISK ]] || fail "not a block device: $DISK"
-[[ $(lsblk -dno TYPE "$DISK") == disk ]] || fail "target must be a whole-disk device: $DISK"
 
-if lsblk -nrpo MOUNTPOINT "$DISK" | awk 'NF { mounted = 1 } END { exit !mounted }'; then
-    fail "target disk or one of its partitions is mounted: $DISK"
-fi
+resolve_parent_device() {
+    local device=$1 parent_name
+    device=$(readlink -f "$device")
+    while [[ -b $device ]]; do
+        parent_name=$(lsblk -no PKNAME "$device" 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)
+        [[ -n $parent_name ]] || break
+        device=$(readlink -f "/dev/$parent_name")
+    done
+    printf '%s\n' "$device"
+}
 
 LIVE_ISO=$(blkid -L VORPAL 2>/dev/null || true)
 if [[ -n $LIVE_ISO ]]; then
-    LIVE_PARENT_NAME=$(lsblk -no PKNAME "$LIVE_ISO" 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)
-    if [[ -n $LIVE_PARENT_NAME ]]; then
-        LIVE_DEVICE=$(readlink -f "/dev/$LIVE_PARENT_NAME")
-    else
-        LIVE_DEVICE=$(readlink -f "$LIVE_ISO")
-    fi
-    [[ $(readlink -f "$DISK") != "$LIVE_DEVICE" ]] || fail "refusing to overwrite the live installation media"
+    LIVE_DEVICE=$(resolve_parent_device "$LIVE_ISO")
 else
     fail "could not locate the live ISO volume labeled VORPAL"
 fi
 
-if [[ $ASSUME_YES -eq 0 ]]; then
-    lsblk "$DISK"
-    printf 'This will erase all data on %s. Type the exact disk path to continue: ' "$DISK"
-    IFS= read -r CONFIRMATION
-    [[ $CONFIRMATION == "$DISK" ]] || fail "disk confirmation did not match"
+if [[ $INSTALL_MODE == disk ]]; then
+    [[ -b $DISK ]] || fail "not a block device: $DISK"
+    [[ $(lsblk -dno TYPE "$DISK") == disk ]] || fail "target must be a whole-disk device: $DISK"
+
+    if lsblk -nrpo MOUNTPOINT "$DISK" | awk 'NF { mounted = 1 } END { exit !mounted }'; then
+        fail "target disk or one of its partitions is mounted: $DISK"
+    fi
+    [[ $(resolve_parent_device "$DISK") != "$LIVE_DEVICE" ]] \
+        || fail "refusing to overwrite the live installation media"
+
+    if [[ $ASSUME_YES -eq 0 ]]; then
+        lsblk "$DISK"
+        printf 'This will erase all data on %s. Type the exact disk path to continue: ' "$DISK"
+        IFS= read -r CONFIRMATION
+        [[ $CONFIRMATION == "$DISK" ]] || fail "disk confirmation did not match"
+    fi
+else
+    [[ $ROOT_DIR == /* ]] || fail "root directory must be absolute: $ROOT_DIR"
+    resolved_root=$(readlink -f "$ROOT_DIR" 2>/dev/null) \
+        || fail "root directory does not exist: $ROOT_DIR"
+    ROOT_DIR=$resolved_root
+    [[ $ROOT_DIR != / ]] || fail "root directory cannot be /"
+    TARGET=$ROOT_DIR
+    findmnt -rn --mountpoint "$ROOT_DIR" >/dev/null \
+        || fail "root directory is not a mountpoint: $ROOT_DIR"
+
+    ROOT_SOURCE=$(findmnt -rn -o SOURCE --mountpoint "$ROOT_DIR")
+    ROOT_FSTYPE=$(findmnt -rn -o FSTYPE --mountpoint "$ROOT_DIR")
+    if ! awk -v fstype="$ROOT_FSTYPE" '$1 == fstype { found = 1 } END { exit !found }' /proc/filesystems; then
+        fail "kernel cannot mount root filesystem type $ROOT_FSTYPE"
+    fi
+    ROOT_SOURCE_DEVICE=${ROOT_SOURCE%%\[*}
+    case "$ROOT_SOURCE_DEVICE" in
+        UUID=*) ROOT_SOURCE_DEVICE=$(blkid -U "${ROOT_SOURCE_DEVICE#UUID=}" 2>/dev/null || true) ;;
+        LABEL=*) ROOT_SOURCE_DEVICE=$(blkid -L "${ROOT_SOURCE_DEVICE#LABEL=}" 2>/dev/null || true) ;;
+    esac
+    [[ -b $ROOT_SOURCE_DEVICE ]] || fail "root source is not a block device: $ROOT_SOURCE"
+    ROOT_UUID=$(blkid -s UUID -o value "$ROOT_SOURCE_DEVICE" 2>/dev/null || true)
+    [[ -n $ROOT_UUID ]] || fail "root filesystem has no UUID"
+
+    BOOT_FSTYPE=$(findmnt -rn -o FSTYPE --mountpoint "$ROOT_DIR/boot" 2>/dev/null || true)
+    [[ $BOOT_FSTYPE == vfat ]] || fail "$ROOT_DIR/boot must be a vfat mountpoint"
+    ROOT_DEVICE=$(resolve_parent_device "$ROOT_SOURCE_DEVICE")
+    [[ $ROOT_DEVICE != "$LIVE_DEVICE" ]] || fail "root filesystem is on the live installation media"
+
+    if [[ $ASSUME_YES -eq 0 ]]; then
+        if find "$ROOT_DIR" -mindepth 1 -maxdepth 1 \
+            ! -name lost+found ! -name boot -print -quit | grep -q .; then
+            fail "root directory is not empty; use --yes to continue"
+        fi
+        findmnt -R "$ROOT_DIR"
+        printf 'Install Vorpal into %s? [y/N] ' "$ROOT_DIR"
+        IFS= read -r CONFIRMATION
+        [[ $CONFIRMATION == [yY] ]] || fail "installation confirmation was declined"
+    fi
 fi
 
 if [[ -n $PASSWORD_FILE ]]; then
@@ -124,52 +197,46 @@ USER_PASSWORD_HASH=$(printf '%s\n' "$USER_PASSWORD" | openssl passwd -6 -stdin)
 ROOT_PASSWORD_HASH=$(printf '%s\n' "$ROOT_PASSWORD" | openssl passwd -6 -stdin)
 unset USER_PASSWORD ROOT_PASSWORD
 
-SWAP_UPPER=${SWAP_SIZE^^}
-if [[ ! $SWAP_UPPER =~ ^([0-9]+)([GM])?$ ]]; then
-    fail "swap size must be an integer number of MiB or GiB: $SWAP_SIZE"
-fi
-SWAP_NUMBER=$((10#${BASH_REMATCH[1]}))
-case "${BASH_REMATCH[2]}" in
-    G) SWAP_MIB=$((SWAP_NUMBER * 1024)) ;;
-    M|"") SWAP_MIB=$SWAP_NUMBER ;;
-esac
-((SWAP_MIB > 0)) || fail "swap size must be greater than zero"
-
-DISK_MIB=$(( $(blockdev --getsize64 "$DISK") / 1024 / 1024 ))
-ROOT_MIB=$((DISK_MIB - 1 - 512 - SWAP_MIB - 1))
-((ROOT_MIB >= 1024)) || fail "disk is too small for a 512 MiB EFI partition, root, and swap"
-
-wipefs -a "$DISK"
-sfdisk --wipe always --label gpt "$DISK" <<EOF
-size=512MiB, type=uefi, name=boot
-size=${ROOT_MIB}MiB, type=linux, name=vorpal
-type=swap, name=swap
-EOF
-partx -u "$DISK" || true
-udevadm settle || true
-
-mapfile -t PARTITIONS < <(lsblk -lnpo NAME,TYPE "$DISK" | awk '$2 == "part" { print $1 }')
-[[ ${#PARTITIONS[@]} -eq 3 ]] || fail "expected three disk partitions, found ${#PARTITIONS[@]}"
-EFI_PARTITION=${PARTITIONS[0]}
-ROOT_PARTITION=${PARTITIONS[1]}
-SWAP_PARTITION=${PARTITIONS[2]}
-
-mkfs.vfat -F 32 -n boot "$EFI_PARTITION"
-mkfs.ext4 -F -L vorpal "$ROOT_PARTITION"
-mkswap -L swap "$SWAP_PARTITION"
-
-TARGET=/mnt/vorpal-target
-ISO_MOUNT=/mnt/vorpal-install-iso
-SQUASH_MOUNT=/mnt/vorpal-install-rootfs
+ISO_MOUNT=/run/vorpal-install/iso
+SQUASH_MOUNT=/run/vorpal-install/rootfs
 INSTALLER_FILES=/usr/lib/vorpal-install
 
-for mount_path in "$TARGET" "$TARGET/boot" "$ISO_MOUNT" "$SQUASH_MOUNT"; do
+if [[ $INSTALL_MODE == disk ]]; then
+    SWAP_UPPER=${SWAP_SIZE^^}
+    if [[ ! $SWAP_UPPER =~ ^([0-9]+)([GM])?$ ]]; then
+        fail "swap size must be an integer number of MiB or GiB: $SWAP_SIZE"
+    fi
+    SWAP_NUMBER=$((10#${BASH_REMATCH[1]}))
+    case "${BASH_REMATCH[2]}" in
+        G) SWAP_MIB=$((SWAP_NUMBER * 1024)) ;;
+        M|"") SWAP_MIB=$SWAP_NUMBER ;;
+    esac
+    ((SWAP_MIB > 0)) || fail "swap size must be greater than zero"
+
+    DISK_MIB=$(( $(blockdev --getsize64 "$DISK") / 1024 / 1024 ))
+    ROOT_MIB=$((DISK_MIB - 1 - 512 - SWAP_MIB - 1))
+    ((ROOT_MIB >= 1024)) || fail "disk is too small for a 512 MiB EFI partition, root, and swap"
+fi
+
+for mount_path in "$ISO_MOUNT" "$SQUASH_MOUNT"; do
     mountpoint -q "$mount_path" && fail "mount path is already in use: $mount_path"
 done
+if [[ $INSTALL_MODE == disk ]]; then
+    for mount_path in "$TARGET" "$TARGET/boot"; do
+        mountpoint -q "$mount_path" && fail "mount path is already in use: $mount_path"
+    done
+fi
 
 cleanup() {
     local mount_path
-    for mount_path in "$TARGET/boot" "$TARGET" "$SQUASH_MOUNT" "$ISO_MOUNT"; do
+    if [[ $INSTALL_MODE == disk ]]; then
+        for mount_path in "$TARGET/boot" "$TARGET"; do
+            if mountpoint -q "$mount_path"; then
+                umount "$mount_path" || true
+            fi
+        done
+    fi
+    for mount_path in "$SQUASH_MOUNT" "$ISO_MOUNT"; do
         if mountpoint -q "$mount_path"; then
             umount "$mount_path" || true
         fi
@@ -178,21 +245,89 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-mkdir -p "$TARGET" "$ISO_MOUNT" "$SQUASH_MOUNT"
-mount "$ROOT_PARTITION" "$TARGET"
-mkdir -p "$TARGET/boot" "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/run" "$TARGET/tmp"
-mount "$EFI_PARTITION" "$TARGET/boot"
+mkdir -p "$ISO_MOUNT" "$SQUASH_MOUNT"
+if [[ $INSTALL_MODE == disk ]]; then
+    wipefs -a "$DISK"
+    sfdisk --wipe always --label gpt "$DISK" <<EOF
+size=512MiB, type=uefi, name=boot
+size=${ROOT_MIB}MiB, type=linux, name=vorpal
+type=swap, name=swap
+EOF
+    partx -u "$DISK" || true
+    udevadm settle || true
+
+    mapfile -t PARTITIONS < <(lsblk -lnpo NAME,TYPE "$DISK" | awk '$2 == "part" { print $1 }')
+    [[ ${#PARTITIONS[@]} -eq 3 ]] || fail "expected three disk partitions, found ${#PARTITIONS[@]}"
+    EFI_PARTITION=${PARTITIONS[0]}
+    ROOT_PARTITION=${PARTITIONS[1]}
+    SWAP_PARTITION=${PARTITIONS[2]}
+
+    mkfs.vfat -F 32 -n boot "$EFI_PARTITION"
+    mkfs.ext4 -F -L vorpal "$ROOT_PARTITION"
+    mkswap -L swap "$SWAP_PARTITION"
+    ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PARTITION" 2>/dev/null || true)
+    ROOT_FSTYPE=ext4
+    DISK_SWAP_UUID=$(blkid -s UUID -o value "$SWAP_PARTITION" 2>/dev/null || true)
+    [[ -n $ROOT_UUID ]] || fail "created root filesystem has no UUID"
+    [[ -n $DISK_SWAP_UUID ]] || fail "created swap partition has no UUID"
+
+    mkdir -p "$TARGET"
+    mount "$ROOT_PARTITION" "$TARGET"
+    mkdir -p "$TARGET/boot" "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/run" "$TARGET/tmp"
+    mount "$EFI_PARTITION" "$TARGET/boot"
+fi
 
 mount -t iso9660 -o ro "$LIVE_ISO" "$ISO_MOUNT"
 mount -t squashfs -o loop,ro "$ISO_MOUNT/vorpal/rootfs.squashfs" "$SQUASH_MOUNT"
-cp -a "$SQUASH_MOUNT/." "$TARGET/"
 
-mkdir -p "$TARGET/etc" "$TARGET/home"
-cat > "$TARGET/etc/fstab" <<'EOF'
-LABEL=vorpal / ext4 defaults 0 1
-LABEL=boot /boot vfat umask=0077 0 2
-LABEL=swap none swap defaults 0 0
-EOF
+write_fstab() {
+    local target=$1 mount_target mount_fstype mount_uuid mount_path mount_options
+    local swap_name swap_type swap_uuid
+    {
+        printf 'UUID=%s / %s defaults 0 1\n' "$ROOT_UUID" "$ROOT_FSTYPE"
+        while read -r mount_target mount_fstype mount_uuid; do
+            [[ -n $mount_target ]] || continue
+            case "$mount_target" in
+                *\\x*) fail "mount target contains an escaped path: $mount_target" ;;
+            esac
+            [[ $mount_target == "$target" ]] && continue
+            case "$mount_target" in
+                "$target"/*) mount_path=${mount_target#"$target"} ;;
+                *) fail "submount is outside the installation root: $mount_target" ;;
+            esac
+            if [[ -z $mount_uuid || $mount_uuid == - ]]; then
+                printf 'warning: skipping submount without a UUID: %s\n' "$mount_target" >&2
+                continue
+            fi
+            mount_options=defaults
+            [[ $mount_fstype == vfat ]] && mount_options=umask=0077
+            printf 'UUID=%s %s %s %s 0 2\n' \
+                "$mount_uuid" "$mount_path" "$mount_fstype" "$mount_options"
+        done < <(findmnt -R -rn -o TARGET,FSTYPE,UUID "$target")
+
+        if [[ $INSTALL_MODE == root ]]; then
+            while read -r swap_name swap_type; do
+                [[ $swap_type == partition ]] || continue
+                [[ $swap_name == /dev/zram* ]] && continue
+                swap_uuid=$(blkid -s UUID -o value "$swap_name" 2>/dev/null || true)
+                if [[ -z $swap_uuid ]]; then
+                    printf 'warning: skipping active swap without a UUID: %s\n' "$swap_name" >&2
+                    continue
+                fi
+                printf 'UUID=%s none swap defaults 0 0\n' "$swap_uuid"
+            done < <(swapon --noheadings --raw --show=NAME,TYPE)
+        else
+            printf 'UUID=%s none swap defaults 0 0\n' "$DISK_SWAP_UUID"
+        fi
+    } > "$target/etc/fstab"
+}
+
+install_to_target() {
+    local TARGET=$1
+    cp -a "$SQUASH_MOUNT/." "$TARGET/"
+
+    mkdir -p "$TARGET/etc" "$TARGET/home"
+    write_fstab "$TARGET"
 printf '%s\n' "$INSTALL_HOSTNAME" > "$TARGET/etc/hostname"
 tr -d '-' < /proc/sys/kernel/random/uuid > "$TARGET/etc/machine-id"
 mkdir -p "$TARGET/boot" "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/run" "$TARGET/tmp"
@@ -293,16 +428,25 @@ mkdir -p "$TARGET/boot/EFI/BOOT" "$TARGET/boot/EFI/vorpal" "$TARGET/boot/vorpal"
 cp "$INSTALLER_FILES/{efi_binary}" "$TARGET/boot/EFI/BOOT/{efi_binary}"
 cp "$INSTALLER_FILES/vmlinuz" "$TARGET/boot/vorpal/vmlinuz"
 cp "$INSTALLER_FILES/initrd.img" "$TARGET/boot/vorpal/initrd.img"
-cat > "$TARGET/boot/EFI/vorpal/grub.cfg" <<'EOF'
+cat > "$TARGET/boot/EFI/vorpal/grub.cfg" <<EOF
 set timeout=3
 set default=0
 menuentry "Vorpal Linux" {
-    linux /vorpal/vmlinuz root=LABEL=vorpal rootfstype=ext4 rw console=tty0 console={serial},115200
+    linux /vorpal/vmlinuz root=UUID=$ROOT_UUID rootfstype=$ROOT_FSTYPE rw console=tty0 console={serial},115200
     initrd /vorpal/initrd.img
 }
 EOF
 
-sync
-umount "$TARGET/boot"
-umount "$TARGET"
-printf 'Vorpal installed to %s. Remove the installation media and reboot.\n' "$DISK"
+    sync
+    if [[ $INSTALL_MODE == disk ]]; then
+        umount "$TARGET/boot"
+        umount "$TARGET"
+    fi
+}
+
+install_to_target "$TARGET"
+if [[ $INSTALL_MODE == disk ]]; then
+    printf 'Vorpal installed to %s. Remove the installation media and reboot.\n' "$DISK"
+else
+    printf 'Installation complete. Unmount %s (umount -R %s) and reboot.\n' "$TARGET" "$TARGET"
+fi
