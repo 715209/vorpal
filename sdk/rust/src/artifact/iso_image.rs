@@ -248,6 +248,7 @@ impl<'a> IsoImage<'a> {
         };
         let early_microcode_script = match context.get_system() {
             X8664Linux => formatdoc! {"
+                if [ -n \"$FIRMWARE\" ] && [ -d \"$FIRMWARE/usr/lib/firmware/amd-ucode\" ]; then
                 EARLY_UCODE_TREE=\"$PWD/early-microcode\"
                 EARLY_UCODE_CPIO=\"$PWD/early-microcode.cpio\"
                 mkdir -p \"$EARLY_UCODE_TREE/kernel/x86/microcode\"
@@ -259,6 +260,7 @@ impl<'a> IsoImage<'a> {
                 cat \"$EARLY_UCODE_CPIO\" \"$ISO/boot/initrd.img\" \
                     > \"$ISO/boot/initrd.img.with-microcode\"
                 mv \"$ISO/boot/initrd.img.with-microcode\" \"$ISO/boot/initrd.img\"
+                fi
             "},
             Aarch64Linux => String::new(),
             _ => bail!("unsupported system for iso-image artifact"),
