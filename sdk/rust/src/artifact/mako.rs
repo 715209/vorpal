@@ -50,7 +50,12 @@ impl Mako {
 
         Artifact::new(name, steps, vec![Aarch64Linux, X8664Linux])
             .with_aliases(vec![format!("{name}:{version}")])
-            .with_sources(vec![source, markupsafe_source, pyyaml_source, packaging_source])
+            .with_sources(vec![
+                source,
+                markupsafe_source,
+                pyyaml_source,
+                packaging_source,
+            ])
             .build(context)
             .await
     }

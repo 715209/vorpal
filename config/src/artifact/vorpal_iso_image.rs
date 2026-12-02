@@ -3,11 +3,11 @@ use anyhow::Result;
 use vorpal_sdk::{
     artifact::{
         bubblewrap::Bubblewrap, cpython::Cpython, dbus_broker::DbusBroker, dosfstools::Dosfstools,
-        e2fsprogs::E2fsprogs, expat::Expat, iso_image::IsoImage, libcap::Libcap,
-        libxcrypt::Libxcrypt, linux_firmware::LinuxFirmware, linux_pam::LinuxPam,
-        linux_vorpal::LinuxVorpal, linux_vorpal_slim::LinuxVorpalSlim, meson::Meson, ninja::Ninja,
-        pkg_config::PkgConfig, protoc::Protoc, rust_toolchain::RustToolchain, systemd::Systemd,
-        util_linux_login::UtilLinuxLogin,
+        e2fsprogs::E2fsprogs, elfutils::Elfutils, expat::Expat, flex::Flex, iso_image::IsoImage,
+        libcap::Libcap, libxcrypt::Libxcrypt, linux_firmware::LinuxFirmware, linux_pam::LinuxPam,
+        linux_vorpal::LinuxVorpal, linux_vorpal_slim::LinuxVorpalSlim, mesa::Mesa, meson::Meson,
+        ninja::Ninja, pkg_config::PkgConfig, protoc::Protoc, rust_toolchain::RustToolchain,
+        systemd::Systemd, util_linux_login::UtilLinuxLogin,
     },
     context::ConfigContext,
 };
@@ -37,6 +37,8 @@ impl VorpalIsoImage {
         let meson = Meson::new().with_cpython(&cpython).build(context).await?;
         let ninja = Ninja::new().build(context).await?;
         let pkg_config = PkgConfig::new().build(context).await?;
+        let flex = Flex::new().build(context).await?;
+        let elfutils = Elfutils::new().build(context).await?;
         let libxcrypt = Libxcrypt::new().build(context).await?;
         let libcap = Libcap::new().build(context).await?;
         let expat = Expat::new().build(context).await?;
@@ -82,6 +84,16 @@ impl VorpalIsoImage {
             .with_libxcrypt(&libxcrypt)
             .build(context)
             .await?;
+        let mesa = Mesa::new()
+            .with_cpython(&cpython)
+            .with_elfutils(&elfutils)
+            .with_expat(&expat)
+            .with_flex(&flex)
+            .with_meson(&meson)
+            .with_ninja(&ninja)
+            .with_pkg_config(&pkg_config)
+            .build(context)
+            .await?;
         let firmware = LinuxFirmware::new()
             .with_paths(vec!["rtl_nic"])
             .build(context)
@@ -102,6 +114,7 @@ impl VorpalIsoImage {
                 &dosfstools,
                 &bubblewrap,
                 &util_linux_login,
+                &mesa,
             ])
             .build(context)
             .await
