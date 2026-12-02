@@ -1,6 +1,6 @@
 use crate::{
     api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
-    artifact::{step, Artifact, ArtifactSource},
+    artifact::{get_env_key, pkg_config::PkgConfig, step, Artifact, ArtifactSource},
     context::ConfigContext,
 };
 use anyhow::Result;
@@ -29,8 +29,12 @@ impl E2fsprogs {
             "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v{version}/{name}-{version}.tar.xz"
         );
         let source = ArtifactSource::new(name, &path).build();
+        let pkg_config = PkgConfig::new().build(context).await?;
+        let pkg_config_path = get_env_key(&pkg_config);
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT\"
+            export PATH=\"{pkg_config_path}/bin:$PATH\"
+            export PKG_CONFIG_PATH=\"/usr/lib/pkgconfig\"
             pushd ./source/{name}/{name}-{version}
             ./configure \
                 --prefix=/usr \
@@ -67,9 +71,10 @@ impl E2fsprogs {
                 esac
             done",
             name = name,
+            pkg_config_path = pkg_config_path,
             version = version,
         };
-        let steps = vec![step::shell(context, &[], &[], script, &[]).await?];
+        let steps = vec![step::shell(context, &[pkg_config], &[], script, &[]).await?];
 
         Artifact::new(name, steps, vec![Aarch64Linux, X8664Linux])
             .with_aliases(vec![format!("{name}:{version}")])

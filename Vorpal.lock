@@ -57,6 +57,14 @@ digest = "cb18c2c8562fc01bf3ae17ffe9cf8274e3dd49d39f89397c1a8bac7ee14ce85f"
 platform = "aarch64-linux"
 
 [[sources]]
+name = "bubblewrap"
+path = "https://github.com/containers/bubblewrap/releases/download/v0.11.0/bubblewrap-0.11.0.tar.xz"
+includes = []
+excludes = []
+digest = "0e014e7c10fceb7c4f656af808bcab41cbad55267318dfd38c2dce63132c7c97"
+platform = "x86_64-linux"
+
+[[sources]]
 name = "bun"
 path = "https://sdk.vorpal.build/source/bun-1.4.4-darwin-x64.zip"
 includes = []
@@ -303,6 +311,22 @@ includes = []
 excludes = []
 digest = "7e416707fa95ffddaae20d11541834bad8d6df24b6bcc8044c2f16a7fb27755e"
 platform = "aarch64-linux"
+
+[[sources]]
+name = "dosfstools"
+path = "https://github.com/dosfstools/dosfstools/releases/download/v4.2/dosfstools-4.2.tar.gz"
+includes = []
+excludes = []
+digest = "ce84675853db5551692adee3b880e0ee223da3e41bde06bcdd92e5824207a2ad"
+platform = "x86_64-linux"
+
+[[sources]]
+name = "e2fsprogs"
+path = "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.3/e2fsprogs-1.47.3.tar.xz"
+includes = []
+excludes = []
+digest = "6aafa4f5deb578cb12c7b734925e4e3229545bf44a6a4256fda90024d941985a"
+platform = "x86_64-linux"
 
 [[sources]]
 name = "elfutils"

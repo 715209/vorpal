@@ -61,7 +61,7 @@ impl<'a> UtilLinuxLogin<'a> {
 
         let name = "util-linux-login";
         let source_name = "util-linux";
-        let version = "2.40.2";
+        let version = "2.41.1";
         let path = format!("https://sdk.vorpal.build/source/{source_name}-{version}.tar.xz");
         let source = ArtifactSource::new(source_name, &path).build();
         let libxcrypt_path = get_env_key(&libxcrypt);
