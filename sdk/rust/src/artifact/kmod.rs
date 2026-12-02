@@ -101,7 +101,8 @@ impl<'a> Kmod<'a> {
                 -Dfishcompletiondir=no \
                 -Dzshcompletiondir=no
             ninja -C build
-            meson install -C build --no-rebuild
+            meson install -C build --no-rebuild --destdir \"$PWD/stage\"
+            cp -a \"$PWD/stage$VORPAL_OUTPUT/.\" \"$VORPAL_OUTPUT/\"
             test -x \"$VORPAL_OUTPUT/bin/kmod\"
             for tool in depmod modprobe insmod rmmod lsmod modinfo; do
                 test -e \"$VORPAL_OUTPUT/sbin/$tool\"
