@@ -281,6 +281,14 @@ digest = "2f4bfe5eb47cf2325d70469a0488a20d0b451d622c5b4bbf02935c5661d9de36"
 platform = "aarch64-linux"
 
 [[sources]]
+name = "dbus-broker"
+path = "https://github.com/bus1/dbus-broker/releases/download/v37/dbus-broker-37.tar.xz"
+includes = []
+excludes = []
+digest = "6e559c2f3a1908aac74b8ac18ff71c2ac9c4af848f0c65eb1cd2f3194e348c07"
+platform = "x86_64-linux"
+
+[[sources]]
 name = "diffutils"
 path = "https://sdk.vorpal.build/source/diffutils-3.12.tar.xz"
 includes = []
@@ -302,6 +310,14 @@ path = "https://sourceware.org/elfutils/ftp/0.193/elfutils-0.193.tar.bz2"
 includes = []
 excludes = []
 digest = "e0e73503aa3c596dfbd686ef5fce8fc33f7d056d3b0e0276727f67dba1053b3b"
+platform = "x86_64-linux"
+
+[[sources]]
+name = "expat"
+path = "https://github.com/libexpat/libexpat/releases/download/R_2_7_3/expat-2.7.3.tar.xz"
+includes = []
+excludes = []
+digest = "a18fd12256f1d4b06a3f2fc4c1c3d5e5c925792306d2df6c12237357c1df07f5"
 platform = "x86_64-linux"
 
 [[sources]]
@@ -782,6 +798,14 @@ path = "https://mirrors.edge.kernel.org/pub/linux/kernel/firmware/linux-firmware
 includes = []
 excludes = []
 digest = "6c342b1d059a8ea4461e18408d7fbeb16bd7d18f3cacbd1188d8e716ddc19e03"
+platform = "x86_64-linux"
+
+[[sources]]
+name = "linux-pam"
+path = "https://github.com/linux-pam/linux-pam/releases/download/v1.7.1/Linux-PAM-1.7.1.tar.xz"
+includes = []
+excludes = []
+digest = "81eebb39b154cbc2425c8d4854d2856cbd0e91bdc342f3655b86e53af67f08d7"
 platform = "x86_64-linux"
 
 [[sources]]

@@ -123,6 +123,7 @@ impl<'a> DbusBroker<'a> {
             cp "{systemd_path}/usr/share/pkgconfig/systemd.pc" "$PWD/pkgconfig/systemd.pc"
             cp "{systemd_path}/usr/lib/pkgconfig/libsystemd.pc" "$PWD/pkgconfig/libsystemd.pc"
             sed -i 's|^prefix=/usr$|prefix={systemd_path}/usr|' "$PWD/pkgconfig/libsystemd.pc"
+            sed -i '/^Requires.private:/d' "$PWD/pkgconfig/libsystemd.pc"
             export PATH="{cpython_path}/bin:{meson_path}/bin:{ninja_path}/bin:{pkg_config_path}/bin:$PATH"
             export PKG_CONFIG_PATH="$PWD/pkgconfig:{expat_path}/lib/pkgconfig"
             export CPPFLAGS="-I{systemd_path}/usr/include -I{expat_path}/include"
