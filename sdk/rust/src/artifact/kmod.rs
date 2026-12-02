@@ -89,7 +89,7 @@ impl<'a> Kmod<'a> {
             pushd ./source/{name}/{name}-{version}
             meson setup build \
                 --prefix=\"$VORPAL_OUTPUT\" \
-                --sysconfdir=\"$VORPAL_OUTPUT/etc\" \
+                --sysconfdir=/etc \
                 -Dzstd=disabled \
                 -Dxz=disabled \
                 -Dzlib=disabled \
