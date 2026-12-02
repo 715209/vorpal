@@ -454,7 +454,8 @@ impl<'a> IsoImage<'a> {
             TTYVTDisallocate=yes
             StandardInput=tty
             StandardOutput=tty
-            StandardError=journal
+            StandardError=tty
+            Environment=TERM=linux
             UtmpIdentifier=%I
             UtmpMode=user
             ExecStart=/bin/bash -l
