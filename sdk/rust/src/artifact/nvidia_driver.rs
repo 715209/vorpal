@@ -153,20 +153,12 @@ fn render_script(version: &str, kernel_path: &str, kmod_path: &str, elfutils_pat
         done
         ln -sfn ../libnvidia-allocator.so.1 \"$DRIVER_LIB/gbm/nvidia-drm_gbm.so\"
 
-        vendor_json=$(find nvidia -type f -path '*/share/glvnd/egl_vendor.d/10_nvidia.json' -print -quit)
-        test -n \"$vendor_json\"
-        install -m 644 \"$vendor_json\" \
+        install -m 644 nvidia/10_nvidia.json \
             \"$VORPAL_OUTPUT/usr/lib/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json\"
-        for platform in wayland gbm; do
-            if ! find nvidia -type f -path '*/egl_external_platform.d/*.json' \
-                -name \"*$platform*.json\" -print -quit | grep -q .; then
-                echo \"NVIDIA $platform external-platform JSON is missing\" >&2
-                exit 1
-            fi
+        for platform_json in 10_nvidia_wayland.json 15_nvidia_gbm.json; do
+            install -m 644 \"nvidia/$platform_json\" \
+                \"$VORPAL_OUTPUT/usr/share/egl/egl_external_platform.d/$platform_json\"
         done
-        find nvidia -type f -path '*/egl_external_platform.d/*.json' \
-            \\( -name '*wayland*.json' -o -name '*gbm*.json' \\) \
-            -exec cp -a {{}} \"$VORPAL_OUTPUT/usr/share/egl/egl_external_platform.d/\" \\;
 
         for binary in nvidia-smi nvidia-modprobe; do
             binary_path=$(find nvidia -type f -name \"$binary\" -print -quit)
