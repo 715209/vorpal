@@ -30,8 +30,21 @@ impl Elfutils {
         let source = ArtifactSource::new(name, &path).build();
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT/lib/pkgconfig\"
+            mkdir -p \"$PWD/pkg-config-shim\"
+            cat > \"$PWD/pkg-config-shim/pkg-config\" <<'EOF'
+            #!/bin/sh
+            case \"$1\" in
+                --version) echo 0.29.2 ;;
+                --atleast-pkgconfig-version) exit 0 ;;
+                *) exit 1 ;;
+            esac
+            EOF
+            chmod +x \"$PWD/pkg-config-shim/pkg-config\"
+            export PATH=\"$PWD/pkg-config-shim:$PATH\"
             pushd ./source/{name}/{name}-{version}
             ./configure \
+                --without-bzlib \
+                --without-zstd \
                 --prefix=\"$VORPAL_OUTPUT\" \
                 --disable-debuginfod \
                 --enable-libdebuginfod=dummy

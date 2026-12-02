@@ -25,7 +25,7 @@ impl Xorriso {
     pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
         let name = "xorriso";
         let version = "1.5.6.pl02";
-        let path = format!("https://www.gnu.org/software/xorriso/{name}-{version}.tar.gz");
+        let path = format!("https://mirrors.kernel.org/gnu/xorriso/{name}-{version}.tar.gz");
         let source = ArtifactSource::new(name, &path).build();
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT\"

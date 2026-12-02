@@ -183,6 +183,7 @@ Not all built-in artifacts are available in every SDK. The tables below indicate
 |----------|-------------|:----:|:--:|:------:|:----------:|
 | `Bc` | Arbitrary precision calculator used to build the kernel | ✅ | — | — | — |
 | `Busybox` | Static multi-call binary for the initramfs and PID 1 | ✅ | — | — | — |
+| `Bzip2` | Compressor needed to build BusyBox | ✅ | — | — | — |
 | `Elfutils` | `libelf` library used by kernel host tools | ✅ | — | — | — |
 | `Flex` | Lexical analyzer generator used by the bootloader and kernel | ✅ | — | — | — |
 | `Grub` | BIOS and UEFI bootloader | ✅ | — | — | — |

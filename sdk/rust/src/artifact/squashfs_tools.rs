@@ -32,7 +32,7 @@ impl SquashfsTools {
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT/bin\"
             pushd ./source/{name}/{name}-{version}/squashfs-tools
-            make XZ_SUPPORT=1 GZIP_SUPPORT=1
+            make XZ_SUPPORT=1 GZIP_SUPPORT=1 LZO_SUPPORT=0 LZ4_SUPPORT=0 ZSTD_SUPPORT=0 LZMA_XZ_SUPPORT=0
             cp mksquashfs unsquashfs \"$VORPAL_OUTPUT/bin/\"
             chmod +x \"$VORPAL_OUTPUT/bin/mksquashfs\" \"$VORPAL_OUTPUT/bin/unsquashfs\"",
         };

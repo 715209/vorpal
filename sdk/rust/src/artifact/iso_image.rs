@@ -164,11 +164,12 @@ impl<'a> IsoImage<'a> {
             None => Xorriso::new().build(context).await?,
         };
 
-        let serial = match context.get_system() {
-            X8664Linux => "ttyS0",
-            Aarch64Linux => "ttyAMA0",
+        let (serial, efi_platform, efi_binary, bios) = match context.get_system() {
+            X8664Linux => ("ttyS0", "x86_64-efi", "BOOTX64.EFI", true),
+            Aarch64Linux => ("ttyAMA0", "arm64-efi", "BOOTAA64.EFI", false),
             _ => bail!("unsupported system for iso-image artifact"),
         };
+        let bios_mode = if bios { "enabled" } else { "disabled" };
         let artifacts_list = self.artifacts.join(" ");
         let init_path = shell_quote(self.init.unwrap_or("/sbin/init"));
         let init_mode = if self.init.is_some() {
@@ -249,8 +250,8 @@ impl<'a> IsoImage<'a> {
 
                 cat > \"$ROOT/etc/inittab\" <<'EOF'
             ::sysinit:/etc/init.d/rcS
-            tty1::respawn:PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin /usr/local/bin/busybox getty -n -l /bin/bash 38400 tty1
-            {serial}::respawn:PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin /usr/local/bin/busybox getty -n -l /bin/bash -L 115200 {serial} vt100
+            tty1::respawn:/usr/local/bin/busybox getty -n -l /usr/local/sbin/vorpal-login 38400 tty1
+            {serial}::respawn:/usr/local/bin/busybox getty -n -l /usr/local/sbin/vorpal-login -L 115200 {serial} vt100
             ::ctrlaltdel:/usr/local/bin/busybox reboot
             ::shutdown:/usr/local/bin/busybox umount -a -r
             EOF
@@ -266,6 +267,15 @@ impl<'a> IsoImage<'a> {
             echo \"vorpal-iso: booted\" > /dev/console
             EOF
                 chmod +x \"$ROOT/etc/init.d/rcS\"
+                mkdir -p \"$ROOT/usr/local/sbin\"
+                cat > \"$ROOT/usr/local/sbin/vorpal-login\" <<'EOF'
+            #!/bin/bash
+            export HOME=/root
+            export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+            cd /root
+            exec /bin/bash -l
+            EOF
+                chmod +x \"$ROOT/usr/local/sbin/vorpal-login\"
                 cat >> \"$ROOT/etc/profile\" <<'EOF'
             export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
             EOF
@@ -283,7 +293,7 @@ impl<'a> IsoImage<'a> {
             #!/bin/busybox sh
             PATH=/bin
             export PATH
-            busybox --install -s /bin
+            /bin/busybox --install -s /bin
 
             rescue() {{
                 echo \"vorpal-iso: $1\" > /dev/console
@@ -346,12 +356,73 @@ impl<'a> IsoImage<'a> {
             EOF
 
             mkdir -p \"$VORPAL_OUTPUT\"
-            PATH=\"$MTOOLS/bin:$PATH\" \"$GRUB/bin/grub-mkrescue\" \
-                --xorriso=\"$XORRISO/bin/xorriso\" \
-                -o \"$VORPAL_OUTPUT/$NAME.iso\" \"$ISO\" -- -volid VORPAL
+            cat > \"$PWD/grub-early.cfg\" <<'EOF'
+            search --no-floppy --set=root --file /vorpal/rootfs.squashfs
+            set prefix=($root)/boot/grub
+            configfile ($root)/boot/grub/grub.cfg
+            EOF
+            GRUB_MODULES=\"all_video configfile echo fat iso9660 linux normal part_gpt part_msdos search search_fs_file test\"
+
+            mkdir -p \"$ISO/boot/grub/{efi_platform}\"
+            cp \"$GRUB/lib/grub/{efi_platform}\"/*.mod \"$GRUB/lib/grub/{efi_platform}\"/*.lst \"$ISO/boot/grub/{efi_platform}/\"
+            \"$GRUB/bin/grub-mkimage\" \\
+                -d \"$GRUB/lib/grub/{efi_platform}\" \\
+                -O {efi_platform} \\
+                -p /boot/grub \\
+                -c \"$PWD/grub-early.cfg\" \\
+                -o \"$PWD/{efi_binary}\" \\
+                $GRUB_MODULES
+
+            EFI_IMG=\"$PWD/efiboot.img\"
+            rm -f \"$EFI_IMG\"
+            truncate -s 8M \"$EFI_IMG\"
+            export MTOOLS_SKIP_CHECK=1
+            \"$MTOOLS/bin/mformat\" -i \"$EFI_IMG\" -t 256 -h 2 -s 32 ::
+            \"$MTOOLS/bin/mmd\" -i \"$EFI_IMG\" ::/EFI ::/EFI/BOOT
+            \"$MTOOLS/bin/mcopy\" -i \"$EFI_IMG\" \"$PWD/{efi_binary}\" ::/EFI/BOOT/{efi_binary}
+
+            if [ \"{bios_mode}\" = \"enabled\" ]; then
+                mkdir -p \"$ISO/boot/grub/i386-pc\"
+                cp \"$GRUB/lib/grub/i386-pc\"/*.mod \"$GRUB/lib/grub/i386-pc\"/*.lst \"$ISO/boot/grub/i386-pc/\"
+                \"$GRUB/bin/grub-mkimage\" \\
+                    -d \"$GRUB/lib/grub/i386-pc\" \\
+                    -O i386-pc-eltorito \\
+                    -p /boot/grub \\
+                    -c \"$PWD/grub-early.cfg\" \\
+                    -o \"$ISO/boot/grub/bios.img\" \\
+                    biosdisk $GRUB_MODULES
+
+                \"$XORRISO/bin/xorriso\" -as mkisofs \\
+                    -iso-level 3 -full-iso9660-filenames -joliet -rational-rock \\
+                    -volid VORPAL \\
+                    --grub2-mbr \"$GRUB/lib/grub/i386-pc/boot_hybrid.img\" \\
+                    -partition_offset 16 \\
+                    --mbr-force-bootable \\
+                    -append_partition 2 0xef \"$EFI_IMG\" \\
+                    -appended_part_as_gpt \\
+                    -c boot/boot.cat \\
+                    -b boot/grub/bios.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \\
+                    -eltorito-alt-boot \\
+                    -e --interval:appended_partition_2:all:: -no-emul-boot \\
+                    -o \"$VORPAL_OUTPUT/$NAME.iso\" \\
+                    \"$ISO\"
+            else
+                \"$XORRISO/bin/xorriso\" -as mkisofs \\
+                    -iso-level 3 -full-iso9660-filenames -joliet -rational-rock \\
+                    -volid VORPAL \\
+                    -append_partition 2 0xef \"$EFI_IMG\" \\
+                    -appended_part_as_gpt \\
+                    -c boot/boot.cat \\
+                    -e --interval:appended_partition_2:all:: -no-emul-boot \\
+                    -o \"$VORPAL_OUTPUT/$NAME.iso\" \\
+                    \"$ISO\"
+            fi
             echo \"Created ISO image $VORPAL_OUTPUT/$NAME.iso\"",
             artifacts_list = artifacts_list,
+            bios_mode = bios_mode,
             busybox_path = busybox_path,
+            efi_binary = efi_binary,
+            efi_platform = efi_platform,
             grub_path = grub_path,
             init_mode = init_mode,
             init_path = init_path,

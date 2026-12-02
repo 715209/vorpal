@@ -32,7 +32,7 @@ impl Bc {
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT\"
             pushd ./source/{name}/bc-{version}
-            ./configure --prefix=\"$VORPAL_OUTPUT\" -G -O3 -r
+            CC='gcc -std=c99' ./configure --prefix=\"$VORPAL_OUTPUT\" -G -O3
             make
             make install",
         };

@@ -8,6 +8,8 @@ pub mod bc;
 pub mod bun;
 /// Artifact for the `BusyBox` multi-call binary.
 pub mod busybox;
+/// Artifact for the `bzip2` compressor.
+pub mod bzip2;
 /// Artifact for the Cargo package manager.
 pub mod cargo;
 /// Artifact for the `cargo clippy` lint tool.

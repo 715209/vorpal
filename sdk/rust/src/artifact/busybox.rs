@@ -1,6 +1,6 @@
 use crate::{
     api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
-    artifact::{step, Artifact, ArtifactSource},
+    artifact::{bzip2::Bzip2, step, Artifact, ArtifactSource},
     context::ConfigContext,
 };
 use anyhow::Result;
@@ -26,6 +26,7 @@ impl Busybox {
         let name = "busybox";
         let version = "1.37.0";
         let path = format!("https://busybox.net/downloads/{name}-{version}.tar.bz2");
+        let bzip2 = Bzip2::new().build(context).await?;
         let source = ArtifactSource::new(name, &path).build();
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT/bin\"
@@ -34,12 +35,14 @@ impl Busybox {
             sed -i \
                 -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
                 -e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' \
+                -e 's/^CONFIG_FEATURE_COMPRESS_USAGE=y/# CONFIG_FEATURE_COMPRESS_USAGE is not set/' \
                 .config
+            make oldconfig < /dev/null
             make -j$(nproc)
             cp busybox \"$VORPAL_OUTPUT/bin/busybox\"
             chmod +x \"$VORPAL_OUTPUT/bin/busybox\"",
         };
-        let steps = vec![step::shell(context, &[], &[], script, &[]).await?];
+        let steps = vec![step::shell(context, &[bzip2], &[], script, &[]).await?];
 
         Artifact::new(name, steps, vec![Aarch64Linux, X8664Linux])
             .with_aliases(vec![format!("{name}:{version}")])

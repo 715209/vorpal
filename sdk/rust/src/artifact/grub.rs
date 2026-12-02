@@ -39,7 +39,7 @@ impl<'a> Grub<'a> {
 
         let name = "grub";
         let version = "2.12";
-        let path = format!("https://ftp.gnu.org/gnu/{name}/{name}-{version}.tar.xz");
+        let path = format!("https://mirrors.kernel.org/gnu/{name}/{name}-{version}.tar.xz");
         let source = ArtifactSource::new(name, &path).build();
         let common_options = "\
             --disable-werror \

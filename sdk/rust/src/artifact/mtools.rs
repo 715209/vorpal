@@ -25,7 +25,7 @@ impl Mtools {
     pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
         let name = "mtools";
         let version = "4.0.49";
-        let path = format!("https://ftp.gnu.org/gnu/{name}/{name}-{version}.tar.gz");
+        let path = format!("https://mirrors.kernel.org/gnu/{name}/{name}-{version}.tar.gz");
         let source = ArtifactSource::new(name, &path).build();
         let script = formatdoc! {"
             mkdir -p \"$VORPAL_OUTPUT\"
