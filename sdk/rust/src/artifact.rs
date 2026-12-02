@@ -64,6 +64,8 @@ pub mod libcap;
 pub mod libdrm;
 /// Artifact for the `libffi` foreign function interface library.
 pub mod libffi;
+/// Artifact for GL Vendor-Neutral Dispatch libraries.
+pub mod libglvnd;
 /// Artifact for the `libxcrypt` password hashing library.
 pub mod libxcrypt;
 /// Artifact for the Debian Linux base image.
@@ -92,6 +94,8 @@ pub mod mtools;
 pub mod ninja;
 /// Artifact for the Node.js JavaScript runtime.
 pub mod nodejs;
+/// Artifact for NVIDIA's proprietary GPU driver.
+pub mod nvidia_driver;
 /// Artifact for building OCI container images.
 pub mod oci_image;
 /// Artifact for `pkg-config`, built from source.

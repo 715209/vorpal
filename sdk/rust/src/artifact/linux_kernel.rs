@@ -138,6 +138,7 @@ impl<'a> LinuxKernel<'a> {
                 SECCOMP SECCOMP_FILTER FW_LOADER MODULES MODULE_UNLOAD NETDEVICES \
                 ETHERNET NET_VENDOR_REALTEK NET_VENDOR_INTEL INPUT_EVDEV VT \
                 UNIX98_PTYS KEYS BLK_DEV_LOOP USER_NS NLS NLS_CODEPAGE_437 \
+                DRM DRM_KMS_HELPER DRM_TTM DRM_TTM_HELPER DRM_GEM_SHMEM_HELPER \
                 DRM_FBDEV_EMULATION SYSFB_SIMPLEFB FRAMEBUFFER_CONSOLE \
                 DRM_VIRTIO_GPU VIRTIO_INPUT; do
                 if ! grep -qx \"CONFIG_$option=y\" .config; then
@@ -170,6 +171,13 @@ impl<'a> LinuxKernel<'a> {
                 INSTALL_MOD_STRIP=1
 
             KERNEL_RELEASE=$(make ARCH={arch} -s kernelrelease)
+            srctree=\"$PWD\" objtree=\"$PWD\" SRCARCH={arch} MAKE=\"make\" \
+                CC=\"${{CC:-gcc}}\" HOSTCC=\"${{HOSTCC:-gcc}}\" \
+                ./scripts/package/install-extmod-build \"$VORPAL_OUTPUT/build\"
+            rm -f \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE/build\" \
+                \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE/source\"
+            test -s \"$VORPAL_OUTPUT/build/Module.symvers\"
+            test -s \"$VORPAL_OUTPUT/build/include/config/kernel.release\"
             test -s \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE/modules.dep\"
             if ! find \"$VORPAL_OUTPUT/lib/modules/$KERNEL_RELEASE\" -type f -name '*.ko' -print -quit | grep -q .; then
                 echo \"no uncompressed kernel modules were installed\" >&2
@@ -231,6 +239,11 @@ fn kernel_config_commands(
         "SCSI_VIRTIO",
         "EFI",
         "EFI_STUB",
+        "DRM",
+        "DRM_KMS_HELPER",
+        "DRM_TTM",
+        "DRM_TTM_HELPER",
+        "DRM_GEM_SHMEM_HELPER",
         "DRM_SIMPLEDRM",
         "DRM_FBDEV_EMULATION",
         "SYSFB_SIMPLEFB",

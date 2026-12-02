@@ -4,8 +4,8 @@ use crate::{
     api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux},
     artifact::{
         bc::Bc, busybox::Busybox, elfutils::Elfutils, flex::Flex, get_env_key, grub::Grub,
-        linux_kernel::LinuxKernel, mtools::Mtools, rsync::Rsync, squashfs_tools::SquashfsTools,
-        step, xorriso::Xorriso, Artifact,
+        kmod::Kmod, linux_kernel::LinuxKernel, mtools::Mtools, rsync::Rsync,
+        squashfs_tools::SquashfsTools, step, xorriso::Xorriso, Artifact,
     },
     context::ConfigContext,
 };
@@ -19,6 +19,7 @@ pub struct IsoImage<'a> {
     busybox: Option<&'a str>,
     grub: Option<&'a str>,
     init: Option<&'a str>,
+    kmod: Option<&'a str>,
     kernel: Option<&'a str>,
     mtools: Option<&'a str>,
     name: &'a str,
@@ -42,6 +43,7 @@ impl<'a> IsoImage<'a> {
             busybox: None,
             grub: None,
             init: None,
+            kmod: None,
             kernel: None,
             mtools: None,
             name,
@@ -141,6 +143,13 @@ impl<'a> IsoImage<'a> {
         self
     }
 
+    /// Uses an existing kmod artifact instead of building one.
+    #[must_use]
+    pub fn with_kmod(mut self, kmod: &'a str) -> Self {
+        self.kmod = Some(kmod);
+        self
+    }
+
     /// Uses an existing `SquashFS` tools artifact instead of building one.
     #[must_use]
     pub fn with_squashfs_tools(mut self, squashfs_tools: &'a str) -> Self {
@@ -211,6 +220,10 @@ impl<'a> IsoImage<'a> {
             Some(digest) => digest.to_string(),
             None => Rsync::new().build(context).await?,
         };
+        let kmod = match self.kmod {
+            Some(digest) => digest.to_string(),
+            None => Kmod::new().build(context).await?,
+        };
         let squashfs_tools = match self.squashfs_tools {
             Some(digest) => digest.to_string(),
             None => SquashfsTools::new().build(context).await?,
@@ -259,6 +272,7 @@ impl<'a> IsoImage<'a> {
         let busybox_path = get_env_key(&busybox);
         let grub_path = get_env_key(&grub);
         let kernel_path = get_env_key(&kernel);
+        let kmod_path = get_env_key(&kmod);
         let mtools_path = get_env_key(&mtools);
         let rootfs_path = get_env_key(self.rootfs);
         let rsync_path = get_env_key(&rsync);
@@ -275,6 +289,7 @@ impl<'a> IsoImage<'a> {
             INIT_MODE=\"{init_mode}\"
             INIT_PATH={init_path}
             KERNEL=\"{kernel_path}\"
+            KMOD=\"{kmod_path}\"
             MTOOLS=\"{mtools_path}\"
             NAME=\"{name}\"
             ROOTFS=\"{rootfs_path}\"
@@ -336,6 +351,21 @@ impl<'a> IsoImage<'a> {
                 mkdir -p \"$ROOT/lib/modules\"
                 \"$RSYNC/bin/rsync\" -aW \"$KERNEL/lib/modules/\" \"$ROOT/lib/modules/\"
             fi
+            for modules_path in \"$ROOT/lib/modules/\"*; do
+                [ -d \"$modules_path\" ] || continue
+                release=$(basename \"$modules_path\")
+                \"$KMOD/sbin/depmod\" -b \"$ROOT\" \"$release\"
+                if ! depmod_output=$(\"$KMOD/sbin/depmod\" -e -F \"$KERNEL/boot/System.map\" -b \"$ROOT\" \"$release\" 2>&1); then
+                    printf '%s\\n' \"$depmod_output\" >&2
+                    echo \"depmod symbol validation failed for $release\" >&2
+                    exit 1
+                fi
+                if printf '%s\\n' \"$depmod_output\" | grep -Fq 'needs unknown symbol'; then
+                    printf '%s\\n' \"$depmod_output\" >&2
+                    echo \"depmod found unknown symbols for $release\" >&2
+                    exit 1
+                fi
+            done
 
             mkdir -p \"$ROOT/dev\" \"$ROOT/proc\" \"$ROOT/sys\" \"$ROOT/run\" \
                 \"$ROOT/tmp\" \"$ROOT/root\" \"$ROOT/mnt\" \"$ROOT/home\"
@@ -821,6 +851,7 @@ impl<'a> IsoImage<'a> {
             init_mode = init_mode,
             init_path = init_path,
             kernel_path = kernel_path,
+            kmod_path = kmod_path,
             mtools_path = mtools_path,
             name = self.name,
             namespace = namespace,
@@ -840,6 +871,7 @@ impl<'a> IsoImage<'a> {
             grub,
             mtools,
             rsync,
+            kmod,
             squashfs_tools,
             xorriso,
             kernel,

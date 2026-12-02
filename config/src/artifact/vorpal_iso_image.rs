@@ -1,13 +1,15 @@
 use crate::artifact::vorpal::Vorpal;
 use anyhow::Result;
 use vorpal_sdk::{
+    api::artifact::ArtifactSystem::X8664Linux,
     artifact::{
         bubblewrap::Bubblewrap, cpython::Cpython, dbus_broker::DbusBroker, dosfstools::Dosfstools,
         e2fsprogs::E2fsprogs, elfutils::Elfutils, expat::Expat, flex::Flex, iso_image::IsoImage,
-        libcap::Libcap, libxcrypt::Libxcrypt, linux_firmware::LinuxFirmware, linux_pam::LinuxPam,
-        linux_vorpal::LinuxVorpal, linux_vorpal_slim::LinuxVorpalSlim, mesa::Mesa, meson::Meson,
-        ninja::Ninja, pkg_config::PkgConfig, protoc::Protoc, rust_toolchain::RustToolchain,
-        systemd::Systemd, util_linux_login::UtilLinuxLogin,
+        libcap::Libcap, libglvnd::Libglvnd, libxcrypt::Libxcrypt, linux_firmware::LinuxFirmware,
+        linux_kernel::LinuxKernel, linux_pam::LinuxPam, linux_vorpal::LinuxVorpal,
+        linux_vorpal_slim::LinuxVorpalSlim, mesa::Mesa, meson::Meson, ninja::Ninja,
+        nvidia_driver::NvidiaDriver, pkg_config::PkgConfig, protoc::Protoc,
+        rust_toolchain::RustToolchain, systemd::Systemd, util_linux_login::UtilLinuxLogin,
     },
     context::ConfigContext,
 };
@@ -27,9 +29,14 @@ impl VorpalIsoImage {
     /// # Errors
     ///
     /// Returns an error if a dependency or the ISO image fails to build.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "ISO dependency and overlay ordering are configured in one build step"
+    )]
     pub async fn build(self, context: &mut ConfigContext) -> Result<String> {
         let linux_vorpal_slim = LinuxVorpalSlim::new().build(context).await?;
         let linux_vorpal = LinuxVorpal::new().build(context).await?;
+        let kernel = LinuxKernel::new().build(context).await?;
         let rust_toolchain = RustToolchain::new().build(context).await?;
         let protoc = Protoc::new().build(context).await?;
         let vorpal = Vorpal::new().build(context).await?;
@@ -85,38 +92,56 @@ impl VorpalIsoImage {
             .with_libxcrypt(&libxcrypt)
             .build(context)
             .await?;
-        let mesa = Mesa::new()
+        let libglvnd = Libglvnd::new()
             .with_cpython(&cpython)
-            .with_elfutils(&elfutils)
-            .with_expat(&expat)
-            .with_flex(&flex)
             .with_meson(&meson)
             .with_ninja(&ninja)
             .with_pkg_config(&pkg_config)
             .build(context)
             .await?;
+        let mesa = Mesa::new()
+            .with_cpython(&cpython)
+            .with_elfutils(&elfutils)
+            .with_expat(&expat)
+            .with_flex(&flex)
+            .with_libglvnd(&libglvnd)
+            .with_meson(&meson)
+            .with_ninja(&ninja)
+            .with_pkg_config(&pkg_config)
+            .build(context)
+            .await?;
+        let nvidia_driver = match context.get_system() {
+            X8664Linux => Some(NvidiaDriver::new(&kernel).build(context).await?),
+            _ => None,
+        };
         let firmware = LinuxFirmware::new()
             .with_paths(vec!["rtl_nic"])
             .build(context)
             .await?;
 
         let name = "vorpal-iso-image";
+        let mut overlays = vec![
+            linux_pam.as_str(),
+            dbus_broker.as_str(),
+            e2fsprogs.as_str(),
+            dosfstools.as_str(),
+            bubblewrap.as_str(),
+            util_linux_login.as_str(),
+            libglvnd.as_str(),
+            mesa.as_str(),
+        ];
+        if let Some(nvidia_driver) = nvidia_driver.as_deref() {
+            overlays.push(nvidia_driver);
+        }
 
         IsoImage::new(name, &linux_vorpal_slim)
+            .with_kernel(&kernel)
             .with_aliases(vec![&format!("{name}:latest")])
             .with_artifacts(vec![&vorpal, &git])
             .with_systemd(&systemd)
             .with_firmware(&firmware)
             .with_store_artifacts(vec![&linux_vorpal, &rust_toolchain, &protoc])
-            .with_overlays(vec![
-                &linux_pam,
-                &dbus_broker,
-                &e2fsprogs,
-                &dosfstools,
-                &bubblewrap,
-                &util_linux_login,
-                &mesa,
-            ])
+            .with_overlays(overlays)
             .build(context)
             .await
     }
