@@ -122,6 +122,7 @@ pub mod rust_toolchain;
 pub mod rustc;
 /// Artifact for the `rustfmt` Rust source formatter.
 pub mod rustfmt;
+mod script_utils;
 /// Artifact for `SquashFS` utilities.
 pub mod squashfs_tools;
 /// Artifact for the `staticcheck` Go linter.
@@ -136,6 +137,8 @@ pub mod systemd;
 pub mod util_linux_login;
 /// Artifact for the `uv` Python package manager.
 pub mod uv;
+/// Artifact for a flavoured Vorpal operating-system root filesystem.
+pub mod vorpal_os;
 /// Artifact for Wayland core libraries.
 pub mod wayland;
 /// Artifact for `wayland-protocols`.

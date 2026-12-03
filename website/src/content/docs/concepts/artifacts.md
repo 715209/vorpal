@@ -179,17 +179,16 @@ Not all built-in artifacts are available in every SDK. The tables below indicate
 
 ### ISO images
 
-Use `IsoImage::with_systemd` to select systemd as PID 1 with networkd,
-resolved, D-Bus, and a PAM-backed logind session for `vorpal` on tty1.
-Systemd-mode images also include the UEFI-only `vorpal-install` disk installer
-and support booting the installed system directly from its ext4 root partition.
-`IsoImage::with_firmware` and `IsoImage::with_overlays` add overlays in either
-init mode.
+`VorpalOs` builds a systemd-based root filesystem with one of three flavours:
+Builder provides the core build system, Server adds server and container
+support, and Desktop adds hardware drivers and graphics. `IsoImage` packages a
+Vorpal OS artifact as bootable media and includes the UEFI `vorpal-install`
+installer.
 
 | Artifact | Description | Rust | Go | Python | TypeScript |
 |----------|-------------|:----:|:--:|:------:|:----------:|
 | `Bc` | Arbitrary precision calculator used to build the kernel | ✅ | — | — | — |
-| `Busybox` | Static multi-call binary for the initramfs and PID 1 | ✅ | — | — | — |
+| `Busybox` | Static multi-call binary for the initramfs | ✅ | — | — | — |
 | `Bubblewrap` | Sandbox utility used by the disk installer environment | ✅ | — | — | — |
 | `Bzip2` | Compressor needed to build BusyBox | ✅ | — | — | — |
 | `DbusBroker` | D-Bus message broker and bus runtime configuration | ✅ | — | — | — |
@@ -200,7 +199,7 @@ init mode.
 | `Flex` | Lexical analyzer generator used by the bootloader and kernel | ✅ | — | — | — |
 | `Gperf` | Perfect hash function generator used by systemd | ✅ | — | — | — |
 | `Grub` | BIOS and UEFI bootloader | ✅ | — | — | — |
-| `IsoImage` | Hybrid BIOS/UEFI ISO builder with optional systemd-mode disk installer | ✅ | — | — | — |
+| `IsoImage` | Hybrid BIOS/UEFI ISO packager for a Vorpal OS artifact | ✅ | — | — | — |
 | `Jinja2` | Pure-Python template engine used by systemd | ✅ | — | — | — |
 | `Kmod` | Linux kernel module utilities used by systemd and the kernel | ✅ | — | — | — |
 | `Libcap` | Linux capabilities library used by systemd | ✅ | — | — | — |
@@ -215,4 +214,5 @@ init mode.
 | `SquashfsTools` | SquashFS image creation and extraction utilities | ✅ | — | — | — |
 | `Systemd` | FHS overlay with systemd, networkd, resolved, logind, and PAM integration | ✅ | — | — | — |
 | `UtilLinuxLogin` | Login, su, sulogin, and runuser tools for PAM sessions | ✅ | — | — | — |
+| `VorpalOs` | Builder, Server, or Desktop Vorpal root filesystem | ✅ | — | — | — |
 | `Xorriso` | ISO 9660 image creation utility | ✅ | — | — | — |
