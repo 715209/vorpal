@@ -69,10 +69,8 @@ if [ -n "$ROOT_SPEC" ]; then
         sleep 1
     done
     [ -n "$root_device" ] || rescue "could not find root device $ROOT_SPEC"
-    mount -t "$ROOTFSTYPE" -o rw "$root_device" /mnt/root \
-        || rescue "could not mount root device $ROOT_SPEC"
-    mount --move /dev /mnt/root/dev \
-        || rescue "could not move /dev into the new root"
+    mount -t "$ROOTFSTYPE" -o rw "$root_device" /mnt/root                     || rescue "could not mount root device $ROOT_SPEC"
+    mount --move /dev /mnt/root/dev                     || rescue "could not move /dev into the new root"
     umount /proc || rescue "could not unmount proc"
     umount /sys || rescue "could not unmount sysfs"
     exec switch_root /mnt/root "$INIT_PATH"
@@ -98,12 +96,10 @@ while [ "$attempt" -lt 30 ]; do
 done
 [ -n "$found_iso" ] || rescue "could not find the Vorpal ISO filesystem"
 
-mount -t squashfs -o loop,ro /mnt/iso/vorpal/rootfs.squashfs /mnt/squash \
-    || rescue "could not mount the SquashFS root"
+mount -t squashfs -o loop,ro /mnt/iso/vorpal/rootfs.squashfs /mnt/squash                 || rescue "could not mount the SquashFS root"
 mount -t tmpfs -o "size=$RW_SIZE" tmpfs /mnt/rw || rescue "could not mount the writable overlay"
 mkdir -p /mnt/rw/upper /mnt/rw/work
-mount -t overlay overlay -o lowerdir=/mnt/squash,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work /mnt/root \
-    || rescue "could not mount the overlay root"
+mount -t overlay overlay -o lowerdir=/mnt/squash,upperdir=/mnt/rw/upper,workdir=/mnt/rw/work /mnt/root                 || rescue "could not mount the overlay root"
 mount --move /dev /mnt/root/dev || rescue "could not move /dev into the new root"
 umount /proc
 umount /sys
@@ -121,7 +117,7 @@ cat > "$ISO/boot/grub/grub.cfg" <<'EOF'
 set timeout=3
 set default=0
 menuentry "Vorpal Linux" {
-    linux /boot/vmlinuz quiet console=tty0 console=$SERIAL,115200
+    linux /boot/vmlinuz quiet console=tty0 console=@SERIAL@,115200
     initrd /boot/initrd.img
 }
 EOF

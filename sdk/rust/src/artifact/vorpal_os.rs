@@ -493,6 +493,7 @@ mod tests {
         firmware_paths, kernel_config, render_script, VorpalOsBuildPaths, VorpalOsFlavour,
     };
     use crate::api::artifact::ArtifactSystem::{Aarch64Linux, X8664Linux};
+    use crate::artifact::script_utils::has_unexpanded_template_token;
     use std::{
         collections::BTreeSet,
         error::Error,
@@ -638,32 +639,35 @@ mod tests {
 
     #[test]
     fn desktop_script_parses_with_bash() -> Result<(), Box<dyn Error>> {
-        let paths = VorpalOsBuildPaths {
-            linux_vorpal_slim: "/linux-vorpal-slim",
-            kernel: "/kernel",
-            kmod: "/kmod",
-            rsync: "/rsync",
-            systemd: "/systemd",
-            firmware: "/firmware",
-            overlays:
-                "/linux-pam /dbus /e2fsprogs /dosfstools /bubblewrap /login /libglvnd /mesa /nvidia",
-            artifacts: "/vorpal /git",
-            store_artifacts: "/protoc /rust-toolchain",
-            store_prefix: "var/lib/vorpal/store/artifact/output/default",
-            serial: "ttyS0",
-        };
-        let script = render_script(&paths);
-        let mut child = Command::new("bash")
-            .arg("-n")
-            .stdin(Stdio::piped())
-            .spawn()?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| std::io::Error::other("missing shell stdin"))?;
-        stdin.write_all(script.as_bytes())?;
-        drop(stdin);
-        assert!(child.wait()?.success());
+        for serial in ["ttyS0", "ttyAMA0"] {
+            let paths = VorpalOsBuildPaths {
+                linux_vorpal_slim: "/linux-vorpal-slim",
+                kernel: "/kernel",
+                kmod: "/kmod",
+                rsync: "/rsync",
+                systemd: "/systemd",
+                firmware: "/firmware",
+                overlays:
+                    "/linux-pam /dbus /e2fsprogs /dosfstools /bubblewrap /login /libglvnd /mesa /nvidia",
+                artifacts: "/vorpal /git",
+                store_artifacts: "/protoc /rust-toolchain",
+                store_prefix: "var/lib/vorpal/store/artifact/output/default",
+                serial,
+            };
+            let script = render_script(&paths);
+            assert!(!has_unexpanded_template_token(&script));
+            let mut child = Command::new("bash")
+                .arg("-n")
+                .stdin(Stdio::piped())
+                .spawn()?;
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| std::io::Error::other("missing shell stdin"))?;
+            stdin.write_all(script.as_bytes())?;
+            drop(stdin);
+            assert!(child.wait()?.success());
+        }
         Ok(())
     }
 }

@@ -243,7 +243,6 @@ fi"#
         RSYNC={}
         SQUASHFS_TOOLS={}
         XORRISO={}
-        SERIAL={}
         EFI_PLATFORM={}
         EFI_BINARY={}
         BIOS_MODE={}
@@ -260,14 +259,14 @@ fi"#
         shell_quote(rsync),
         shell_quote(squashfs_tools),
         shell_quote(xorriso),
-        shell_quote(serial),
         shell_quote(efi_platform),
         shell_quote(efi_binary),
         if bios { "enabled" } else { "disabled" },
         shell_quote(installer_script),
     };
-    let template =
-        include_str!("iso_image.sh").replace("@EARLY_MICROCODE@", &early_microcode_script);
+    let template = include_str!("iso_image.sh")
+        .replace("@EARLY_MICROCODE@", &early_microcode_script)
+        .replace("@SERIAL@", serial);
     format!("{header}\n{template}")
 }
 
@@ -292,6 +291,7 @@ fn validate_name(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{render_script, validate_name, IsoImageBuildPaths};
+    use crate::artifact::script_utils::has_unexpanded_template_token;
     use std::{
         error::Error,
         io::Write,
@@ -311,35 +311,42 @@ mod tests {
     }
 
     #[test]
-    fn generated_desktop_script_parses_with_bash() -> Result<(), Box<dyn Error>> {
-        let paths = IsoImageBuildPaths {
-            busybox: "/busybox",
-            grub: "/grub",
-            mtools: "/mtools",
-            name: "vorpal-iso-desktop",
-            os: "/vorpal-os",
-            rsync: "/rsync",
-            squashfs_tools: "/squashfs-tools",
-            xorriso: "/xorriso",
-            serial: "ttyS0",
-            efi_platform: "x86_64-efi",
-            efi_binary: "BOOTX64.EFI",
-            bios: true,
-            installer_script: "#!/usr/bin/env bash\necho test",
-            x86_64: true,
-        };
-        let script = render_script(&paths);
-        let mut child = Command::new("bash")
-            .arg("-n")
-            .stdin(Stdio::piped())
-            .spawn()?;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| std::io::Error::other("missing shell stdin"))?;
-        stdin.write_all(script.as_bytes())?;
-        drop(stdin);
-        assert!(child.wait()?.success());
+    fn generated_desktop_scripts_expand_serial_and_parse_with_bash() -> Result<(), Box<dyn Error>> {
+        for (serial, platform, binary, bios, x86_64) in [
+            ("ttyS0", "x86_64-efi", "BOOTX64.EFI", true, true),
+            ("ttyAMA0", "arm64-efi", "BOOTAA64.EFI", false, false),
+        ] {
+            let paths = IsoImageBuildPaths {
+                busybox: "/busybox",
+                grub: "/grub",
+                mtools: "/mtools",
+                name: "vorpal-iso-desktop",
+                os: "/vorpal-os",
+                rsync: "/rsync",
+                squashfs_tools: "/squashfs-tools",
+                xorriso: "/xorriso",
+                serial,
+                efi_platform: platform,
+                efi_binary: binary,
+                bios,
+                installer_script: "#!/usr/bin/env bash\necho test",
+                x86_64,
+            };
+            let script = render_script(&paths);
+            assert!(script.contains(&format!("console={serial},115200")));
+            assert!(!has_unexpanded_template_token(&script));
+            let mut child = Command::new("bash")
+                .arg("-n")
+                .stdin(Stdio::piped())
+                .spawn()?;
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| std::io::Error::other("missing shell stdin"))?;
+            stdin.write_all(script.as_bytes())?;
+            drop(stdin);
+            assert!(child.wait()?.success());
+        }
         Ok(())
     }
 }
